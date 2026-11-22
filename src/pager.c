@@ -4,12 +4,13 @@
 #include <ucontext.h>
 #include <arpa/inet.h>
 #include <endian.h>
+#include <sys/syscall.h>
 
 /* ================= ranuras de falla y cola MPSC sin bloqueos ================= */
 #define RING 2048
 #define MAXSLOTS 1024
 static fault_slot_t slots[MAXSLOTS];
-static _Atomic int next_slot;
+static _Atomic int slot_tid[MAXSLOTS];            /* tid del hilo dueño de cada ranura (0 = libre) */
 static __thread int my_slot __attribute__((tls_model("initial-exec"))) = -1;
 typedef struct { _Atomic size_t seq; fault_req_t req; } cell_t;
 static cell_t ring[RING]; static _Atomic size_t enq_pos; static size_t deq_pos;
@@ -32,9 +33,19 @@ static bool ring_pop(fault_req_t *r) {
 }
 
 /* Seguro desde un manejador de señal: solo usa atómicos, sem_post/sem_wait y clock_gettime. */
+/* Reclama una ranura (seguro en señal: atómicos y syscalls). Si no hay libres, recicla la de un hilo que ya terminó. */
+static int claim_slot(void) {
+    int me = (int)syscall(SYS_gettid), pid = getpid();
+    for (int i = 0; i < G.max_threads; i++) { int z = 0; if (atomic_compare_exchange_strong(&slot_tid[i], &z, me)) return i; }
+    for (int i = 0; i < G.max_threads; i++) {
+        int t = atomic_load(&slot_tid[i]);
+        if (t == me || (syscall(SYS_tgkill, pid, t, 0) < 0 && errno == ESRCH)) if (atomic_compare_exchange_strong(&slot_tid[i], &t, me)) return i;
+    }
+    return -1;
+}
 int do_fault(uint64_t gpn, int access) {
     int s = my_slot;
-    if (s < 0) { s = atomic_fetch_add(&next_slot, 1); if (s >= G.max_threads) return DSM_E_BUSY; my_slot = s; }
+    if (s < 0) { s = claim_slot(); if (s < 0) return DSM_E_BUSY; my_slot = s; }
     fault_slot_t *fs = &slots[s]; fs->status = 0; fs->gpn = gpn; fs->access = access;
     uint64_t t0 = now_ns(); fault_req_t r = {.gpn = gpn, .slot = (uint32_t)s, .access = (uint8_t)access};
     while (!ring_push(&r)) ;
@@ -141,6 +152,7 @@ static void handle_fault(const fault_req_t *r) {
 typedef struct { uint32_t next; uint32_t txn; uint8_t node, access; } pq_t;
 static pq_t pq[4096]; static uint32_t pq_free;
 static void pq_init(void) { for (uint32_t i = 0; i < 4096; i++) pq[i].next = i + 2 <= 4096 ? i + 2 : 0; pq_free = 1; }
+static inline bool mine(uint64_t gpn) { return gpn < G.total_pages && gpn / G.S == (uint64_t)G.self; }
 static inline dir_entry_t *dir_of(uint64_t gpn) { return &G.dir[gpn - (uint64_t)G.self * G.S]; }
 
 static void send_nack(int R, uint64_t gpn, uint32_t txn, int err) { net_send(R, M_PAGE_NACK, gpn, txn, 0, err, NULL, 0); }
@@ -222,7 +234,7 @@ static void home_request(int R, uint64_t gpn, uint32_t txn, uint8_t access) {
 
 static void fetch_complete(uint64_t gpn, dir_entry_t *d) {      /* los datos del dueño ya están en la vista de sistema */
     if (d->cur_access & 2) grant_write(gpn, d);
-    else { int O = d->owner, R = d->cur_node; d->copyset = (1u << O) | (1u << R); d->dstate = DIR_SHARED; d->version++; reply_data(gpn, d, PS_S); }
+    else { int O = d->owner, R = d->cur_node; d->copyset = (1u << O) | (node_alive(R) ? 1u << R : 0); d->dstate = DIR_SHARED; d->version++; reply_data(gpn, d, PS_S); }
 }
 
 /* ================= caída o salida de un nodo ================= */
@@ -272,8 +284,8 @@ void pager_flush(void) {
         free(buf);
     }
     pthread_mutex_unlock(&G.big);
-    struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_sec += 5;
-    for (int i = 0; i < sent; i++) if (sem_timedwait(&wb_sem, &ts) < 0 && errno != EINTR) { LOG(1, "writeback: %d de %d páginas sin confirmar", sent - i, sent); break; }
+    uint64_t end = now_ns() + 5000000000ULL;
+    for (int i = 0; i < sent; i++) if (sem_wait_until(&wb_sem, end) < 0) { LOG(1, "writeback: %d de %d páginas sin confirmar", sent - i, sent); break; }
     if (sent) LOG(1, "devueltas %d páginas modificadas a sus hogares", sent);
 }
 
@@ -282,6 +294,7 @@ static void handle_inner(msg_t *m) {
     uint64_t gpn = m->h.gpn; int src = m->h.src;
     switch (m->h.type) {
     case M_PAGE_REQUEST:
+        if (gpn >= G.total_pages) { send_nack(src, gpn, m->h.txn_id, DSM_E_INVAL); break; }
         home_request(src, gpn, m->h.txn_id, ((m->h.flags & F_WRITE) ? 2 : 1) | ((m->h.flags & F_HAVE_COPY) ? 4 : 0)); break;
     case M_PAGE_DATA: {
         if (gpn >= G.total_pages || m->h.length < sizeof(page_data_t)) { LOG(0, "PAGE_DATA inválido"); break; }
@@ -290,7 +303,8 @@ static void handle_inner(msg_t *m) {
         if (m->h.length != sizeof pd + G.P) { LOG(0, "PAGE_DATA con tamaño %u inesperado", m->h.length); break; }
         ST_ADD(pages_recv, 1); install(gpn, pd.granted, m->pl + sizeof pd); break; }
     case M_PAGE_GRANT:
-        if (G.pt[gpn].state == PS_SM_P) install(gpn, PS_M, NULL); else LOG(1, "PAGE_GRANT inesperado gpn=%lu estado=%d", (unsigned long)gpn, G.pt[gpn].state);
+        if (gpn >= G.total_pages) break;
+        if (G.pt[gpn].state == PS_SM_P || G.pt[gpn].state == PS_S) install(gpn, PS_M, NULL);   /* S: la falla venció pero el hogar ya nos hizo dueños */ else LOG(1, "PAGE_GRANT inesperado gpn=%lu estado=%d", (unsigned long)gpn, G.pt[gpn].state);
         break;
     case M_PAGE_NACK:
         if (gpn < G.total_pages && gpn / G.S == (uint32_t)G.self && src != G.self) {      /* el dueño no pudo entregar la página del hogar */
@@ -299,14 +313,16 @@ static void handle_inner(msg_t *m) {
                 LOG(1, "el nodo %d no entregó la página %lu: se marca perdida", src, (unsigned long)gpn);
                 d->dstate = DIR_LOST; d->copyset = 0; send_nack(d->cur_node, gpn, d->cur_txn, DSM_E_LOST); home_next(gpn, d); }
             break; }
-        fail_waiters(gpn, m->h.status); break;
+        if (gpn < G.total_pages) fail_waiters(gpn, m->h.status);
+        break;
     case M_INVALIDATE:
+        if (gpn >= G.total_pages) break;
         ST_ADD(invalidates_recv, 1);
         if (m->h.flags & F_DISCARD) local_discard(gpn); else local_invalidate(gpn);
         if (m->h.txn_id) net_send(src, M_INVALIDATE_ACK, gpn, m->h.txn_id, 0, 0, NULL, 0);
         break;
     case M_INVALIDATE_ACK: {
-        if (!m->h.txn_id) break;
+        if (!m->h.txn_id || !mine(gpn)) break;
         dir_entry_t *d = dir_of(gpn);
         if (!d->busy || d->cur_txn != m->h.txn_id || !(d->ack_mask & (1u << src))) { LOG(1, "ACK obsoleto gpn=%lu", (unsigned long)gpn); break; }
         d->ack_mask &= ~(1u << src);
@@ -329,6 +345,7 @@ static void handle_inner(msg_t *m) {
     case M_LOCK_GRANT: if (!rpc_deliver(m)) { sync_late_grant(m); break; } return;
     case M_BARRIER_RELEASE: if (!rpc_deliver(m)) break; return;
     case M_FETCH: {
+        if (gpn >= G.total_pages) break;
         ST_ADD(fetches_recv, 1);
         if (G.pt[gpn].state != PS_M) { net_send(src, M_PAGE_NACK, gpn, m->h.txn_id, 0, DSM_E_NOT_OWNER, NULL, 0); break; }
         if (m->h.flags & F_DOWNGRADE) { mprotect(app_pg(gpn), G.P, PROT_READ); G.pt[gpn].state = PS_S; }
@@ -339,6 +356,7 @@ static void handle_inner(msg_t *m) {
         if (net_send(src, M_FETCH_DATA, gpn, m->h.txn_id, 0, 0, buf, n) == 0) ST_ADD(pages_sent, 1);
         free(buf); break; }
     case M_FETCH_DATA: {
+        if (!mine(gpn)) break;
         dir_entry_t *d = dir_of(gpn);
         if (!d->busy || d->cur_txn != m->h.txn_id || m->h.length != sizeof(page_data_t) + G.P) { LOG(1, "FETCH_DATA obsoleto gpn=%lu", (unsigned long)gpn); break; }
         memcpy(sys_pg(gpn), m->pl + sizeof(page_data_t), G.P); ST_ADD(pages_recv, 1);
@@ -369,10 +387,11 @@ void coh_handle(msg_t *m) {
 void coh_try_deferred(void) {
     msg_t *prev = NULL, *m = def_head; uint64_t blocked[64]; int nb = 0;
     while (m) {
-        msg_t *nx = m->next; bool skip = false;
-        for (int i = 0; i < nb; i++) if (blocked[i] == m->h.gpn) skip = true;
-        if (!skip && needs_hold(m)) { skip = true; }
-        if (skip) { if (nb < 64) blocked[nb++] = m->h.gpn; prev = m; m = nx; continue; }
+        msg_t *nx = m->next; bool known = false;
+        for (int i = 0; i < nb; i++) if (blocked[i] == m->h.gpn) known = true;
+        if (known || needs_hold(m)) {                     /* conserva el orden por página */
+            if (!known) { if (nb == 64) break; blocked[nb++] = m->h.gpn; }
+            prev = m; m = nx; continue; }
         if (prev) prev->next = nx; else def_head = nx; if (def_tail == m) def_tail = prev;
         handle_inner(m); m = nx;      /* handle_inner libera m */
     }
@@ -390,10 +409,9 @@ static pthread_t pager_t;
 static void *pager_main(void *arg) {
     (void)arg;
     while (G.running) {
-        int64_t due = coh_next_due_ns(); struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
+        int64_t due = coh_next_due_ns();
         int64_t wait_ns = due < 0 || due > 200000000LL ? 200000000LL : due + 20000;      /* hasta el próximo vencimiento */
-        uint64_t ns = (uint64_t)ts.tv_nsec + (uint64_t)wait_ns; ts.tv_sec += ns / 1000000000ULL; ts.tv_nsec = ns % 1000000000ULL;
-        if (sem_timedwait(&pager_sem, &ts) < 0 && errno == ETIMEDOUT && G.verbose >= 2) {
+        if (sem_wait_until(&pager_sem, now_ns() + (uint64_t)wait_ns) < 0 && errno == ETIMEDOUT && G.verbose >= 2) {
             pthread_mutex_lock(&G.big); LOG(2, "pager: despertó por tiempo (def=%p, due=%ld ms, in=%d)", (void *)def_head, (long)(due / 1000000), inbound_pop_peek()); pthread_mutex_unlock(&G.big); }
         pthread_mutex_lock(&G.big);
         fault_req_t r; msg_t *m;

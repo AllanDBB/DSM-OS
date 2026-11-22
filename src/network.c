@@ -105,15 +105,14 @@ int rpc_call_ex(int dst, uint8_t type, uint64_t gpn, uint16_t flags, const void 
     uint32_t txn = next_txn(); rpcs[slot].txn = txn; rpcs[slot].reply = NULL;
     pthread_mutex_unlock(&rpc_mu);
     int r = net_send(dst, type, gpn, txn, flags, 0, pl, len);
-    if (r == 0) {
-        struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
-        uint64_t ns = (uint64_t)ts.tv_nsec + (uint64_t)timeout_ms * 1000000ULL;
-        ts.tv_sec += ns / 1000000000ULL; ts.tv_nsec = ns % 1000000000ULL;
-        while (sem_timedwait(&rpcs[slot].sem, &ts) < 0) { if (errno == EINTR) continue; r = DSM_E_TIMEOUT; ST_ADD(timeouts, 1); break; }
-    }
+    if (r == 0 && sem_wait_until(&rpcs[slot].sem, now_ns() + (uint64_t)timeout_ms * 1000000ULL) < 0) { r = DSM_E_TIMEOUT; ST_ADD(timeouts, 1); }
     pthread_mutex_lock(&rpc_mu);
-    if (r == 0) *reply = rpcs[slot].reply; else if (rpcs[slot].reply) msg_free(rpcs[slot].reply);
-    rpcs[slot].txn = 0; rpcs[slot].reply = NULL; pthread_mutex_unlock(&rpc_mu);
+    msg_t *rep = rpcs[slot].reply;
+    rpcs[slot].txn = 0; rpcs[slot].reply = NULL;
+    while (sem_trywait(&rpcs[slot].sem) == 0) ;           /* una respuesta tardía no debe quedar contada para el próximo uso */
+    pthread_mutex_unlock(&rpc_mu);
+    if (r == 0 && !rep) r = DSM_E_PROTO;
+    if (r == 0) *reply = rep; else msg_free(rep);
     return r;
 }
 int rpc_deliver(msg_t *m) {
@@ -131,6 +130,8 @@ static void *reader_thread(void *arg) {
     for (;;) {
         msg_t *m = wire_recv(c.fd);
         if (!m) break;
+        if (m->h.src >= G.cfg.n_nodes || m->h.src == G.self || m->h.dst != G.self || (peer >= 0 && m->h.src != peer)) {
+            LOG(0, "mensaje con origen/destino inválido (src=%u dst=%u): se cierra la conexión", m->h.src, m->h.dst); msg_free(m); break; }
         peer = m->h.src;
         if (c.kind == 1) { member_on_hb(m); msg_free(m); continue; }
         switch (m->h.type) {
@@ -192,5 +193,8 @@ int net_connect(uint32_t ip4, uint16_t port, int timeout_ms) {
     }
     if (r < 0) { close(fd); return -1; }
     fcntl(fd, F_SETFL, fl); int one = 1; setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+    /* un par colgado o desconectado no debe bloquear para siempre al pager ni al heartbeat */
+    uint32_t to = 2 * G.cfg.hb_timeout_ms; if (to < 5000) to = 5000;
+    struct timeval tv = {to / 1000, (to % 1000) * 1000}; setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
     return fd;
 }

@@ -23,7 +23,7 @@ typedef struct { uint64_t magic, size; uint32_t crc, pad; } hdr_t;
 int main(int argc, char **argv) {
     if (argc < 4) { fprintf(stderr, "uso: filestore conf nodo entrada [salida]\n"); return 2; }
     me = atoi(argv[2]); dsm_options_t o = {.verbose = 1, .max_app_threads = 16};
-    CHECK(dsm_init(argv[1], me, &o) == 0, "dsm_init"); nn = dsm_node_count(); CHECK(dsm_wait_nodes(nn - 1, 15000) == 0, "no se conectaron todos");
+    CHECK(dsm_init(argv[1], me, &o) == 0, "dsm_init"); nn = dsm_node_count(); CHECK(dsm_wait_nodes(nn - 1, 60000) == 0, "no se conectaron todos");
     uint8_t *buf = malloc(BLK); int ok = 1; double t0 = now();
     if (me == 0) {
         FILE *f = fopen(argv[3], "rb"); CHECK(f, "no se puede abrir %s", argv[3]);

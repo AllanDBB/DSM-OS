@@ -15,9 +15,9 @@ INVALIDATE enviados    1
 INVALIDATE recibidos   0
 FETCH enviados/recib.  5 / 16
 WRITEBACK enviados     0
-mensajes tx/rx         71 / 71
-bytes tx/rx            88936 / 89076
-latencia de falla      media 115 us, máx 331 us
+mensajes tx/rx         71 / 70
+bytes tx/rx            88936 / 89016
+latencia de falla      media 154 us, máx 2394 us
 tiempos agotados       0
 páginas I/S/M          8172 / 20 / 0
 segmento propio        4 asignadas, 2044 libres
@@ -35,13 +35,13 @@ GPN     DIRECCIÓN          HOGAR  LOCAL  DIR       DUEÑO  COPIAS      VER  ASI
   [ OK ] asignación en segmento remoto
   [ OK ] página sin asignar da error limpio en dsm_read
 == 2. Contador atómico: 2 nodos x 4 hilos x 10 M incrementos sobre la misma página (t_counter)
-PASS nodo 0: contador=80000000 esperado=80000000  (1.72 s, 216 fallas, 216 págs recibidas)
-PASS nodo 1: contador=80000000 esperado=80000000  (1.73 s, 217 fallas, 168 págs recibidas)
+PASS nodo 0: contador=80000000 esperado=80000000  (1.27 s, 173 fallas, 129 págs recibidas)
+PASS nodo 1: contador=80000000 esperado=80000000  (1.28 s, 175 fallas, 173 págs recibidas)
   [ OK ] contador exacto en nodo 0
   [ OK ] contador exacto en nodo 1
 == 3. Rebote de página: 300 turnos por nodo (t_pingpong)
-PASS nodo 0: contador=600 esperado=600, 0.31 s, 1913 traslados/s, latencia de falla media 284 us (máx 647 us), fallas L/E/mejora 300/0/299
-PASS nodo 1: contador=600 esperado=600, 0.31 s, 1923 traslados/s, latencia de falla media 288 us (máx 706 us), fallas L/E/mejora 300/0/300
+PASS nodo 0: contador=600 esperado=600, 0.32 s, 1899 traslados/s, latencia de falla media 290 us (máx 1028 us), fallas L/E/mejora 300/0/299
+PASS nodo 1: contador=600 esperado=600, 0.31 s, 1906 traslados/s, latencia de falla media 285 us (máx 772 us), fallas L/E/mejora 300/0/300
   [ OK ] ping-pong correcto
 == 4. Rechazo por configuración distinta (CRC32 en HELLO)
   [ OK ] el nodo 0 rechaza al nodo 1

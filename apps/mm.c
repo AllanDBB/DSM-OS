@@ -38,7 +38,7 @@ int main(int argc, char **argv) {
     me = atoi(argv[2]); N = atol(argv[3]); T = argc > 4 ? atoi(argv[4]) : 2; if (T < 1 || T > 64) T = 2;
     dsm_options_t o = {.verbose = 1, .max_app_threads = 128};
     CHECK(dsm_init(argv[1], me, &o) == 0, "dsm_init"); nn = dsm_node_count();
-    CHECK(dsm_wait_nodes(nn - 1, 15000) == 0, "no se conectaron todos los nodos");
+    CHECK(dsm_wait_nodes(nn - 1, 60000) == 0, "no se conectaron todos los nodos");
     size_t bytes = (size_t)N * N * sizeof(double);
     if (me == 0) {
         A = dsm_alloc_ex(bytes, &(dsm_alloc_attr_t){DSM_PLACE_NODE, 0, "A"});

@@ -34,3 +34,18 @@ const char *dsm_strerror(dsm_err_t e) {
 static __thread dsm_err_t tl_errno;
 void dsm_set_errno(dsm_err_t e) { tl_errno = e; }
 dsm_err_t dsm_errno(void) { return tl_errno; }
+
+/* espera un semáforo hasta un instante de CLOCK_MONOTONIC (inmune a cambios del reloj de pared, p. ej. NTP) */
+int sem_wait_until(sem_t *s, uint64_t deadline_ns) {
+    for (;;) {
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 30))
+        struct timespec ts = {(time_t)(deadline_ns / 1000000000ULL), (long)(deadline_ns % 1000000000ULL)};
+        int r = sem_clockwait(s, CLOCK_MONOTONIC, &ts);
+#else
+        uint64_t now = now_ns(), left = deadline_ns > now ? deadline_ns - now : 0; struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
+        uint64_t ns = (uint64_t)ts.tv_nsec + left; ts.tv_sec += ns / 1000000000ULL; ts.tv_nsec = ns % 1000000000ULL;
+        int r = sem_timedwait(s, &ts);
+#endif
+        if (r == 0 || errno != EINTR) return r;
+    }
+}

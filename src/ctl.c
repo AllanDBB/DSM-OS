@@ -37,22 +37,25 @@ static const char *tag_of(uint32_t alloc_id) {
     for (uint32_t i = 0; i < G.cfg.max_allocs; i++) if (G.allocs[i].npages && G.allocs[i].alloc_id == alloc_id) return G.allocs[i].tag;
     return "";
 }
+/* filas = cuántas páginas con contenido mostrar (las libres del segmento propio y las inválidas ajenas se omiten) */
 static void cmd_pages(FILE *o, uint64_t from, uint32_t count) {
-    if (count > 4096) count = 4096;
+    uint32_t shown = 0; if (count > 4096) count = 4096;
     fprintf(o, "== Tabla de páginas del nodo %d (páginas de su segmento y copias remotas residentes) ===\n", G.self);
     fprintf(o, "GPN     DIRECCIÓN          HOGAR  LOCAL  DIR       DUEÑO  COPIAS      VER  ASIGNACIÓN  ORDEN  ETIQUETA\n");
     static const char *sn[] = {"I", "S", "M", "IS_P", "IM_P", "SM_P", "MI_P"}; static const char *dn[] = {"LIBRE", "RESERV", "SHARED", "MODIF", "PERDIDA"};
     pthread_mutex_lock(&G.big);
-    for (uint64_t g = from; g < from + count && g < G.total_pages; g++) {
+    for (uint64_t g = from; g < G.total_pages && shown < count; g++) {
         uint64_t home = g / G.S; int st = G.pt[g].state;
         if ((int)home == G.self) { dir_entry_t *d = &G.dir[g - home * G.S];
             if (d->dstate == DIR_FREE) continue;
+            shown++;
             char ow[8]; if (d->dstate == DIR_MODIFIED) snprintf(ow, sizeof ow, "%u", d->owner); else strcpy(ow, "-");
             fprintf(o, "%-7lu 0x%012lx  %5lu  %-5s  %-8s  %5s  0x%08x  %-3u  %08x    %-5u  %s\n",
                     (unsigned long)g, (unsigned long)(G.cfg.gas_base + g * G.P), (unsigned long)home, sn[st], dn[d->dstate > 4 ? 0 : d->dstate], ow, d->copyset, d->version % 1000, d->alloc_id, d->seq, tag_of(d->alloc_id));
-        } else if (st != PS_I) fprintf(o, "%-7lu 0x%012lx  %5lu  %-5s  %-8s  %5s  %-10s  %-3u\n", (unsigned long)g, (unsigned long)(G.cfg.gas_base + g * G.P), (unsigned long)home, sn[st], "(copia)", "?", "-", G.pt[g].version % 1000);
+        } else if (st != PS_I && ++shown) fprintf(o, "%-7lu 0x%012lx  %5lu  %-5s  %-8s  %5s  %-10s  %-3u\n", (unsigned long)g, (unsigned long)(G.cfg.gas_base + g * G.P), (unsigned long)home, sn[st], "(copia)", "?", "-", G.pt[g].version % 1000);
     }
     pthread_mutex_unlock(&G.big);
+    if (!shown) fprintf(o, "(sin páginas asignadas ni copias residentes desde gpn %lu)\n", (unsigned long)from);
 }
 static void cmd_allocs(FILE *o) {
     fprintf(o, "== Asignaciones alojadas en el nodo %d (tramos de su segmento) =======================\n", G.self);

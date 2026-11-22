@@ -38,7 +38,8 @@ static void *http_conn(void *arg) {
             section(o, node, "Asignaciones (procesos y orden de páginas)", "allocs"); section(o, node, "Tabla de páginas (primeras 128)", "pages 0 128");
         } else if (!strcmp(path, "/global")) {
             page_head(o, "sistema completo"); section(o, G.self, "Nodos (vista del nodo local)", "nodes");
-            for (uint32_t i = 0; i < G.cfg.n_nodes; i++) { char t[64]; snprintf(t, sizeof t, "Nodo %u — estadísticas", i); section(o, i, t, "stats"); snprintf(t, sizeof t, "Nodo %u — asignaciones", i); section(o, i, t, "allocs"); }
+            for (uint32_t i = 0; i < G.cfg.n_nodes; i++) { char t[64]; snprintf(t, sizeof t, "Nodo %u — estadísticas", i); section(o, i, t, "stats"); snprintf(t, sizeof t, "Nodo %u — asignaciones", i); section(o, i, t, "allocs");
+                snprintf(t, sizeof t, "Nodo %u — tabla de páginas (primeras 32)", i); section(o, i, t, "pages 0 32"); }
         } else { code = 404; fputs("<h1>404</h1>", o); }
         fputs("</body></html>\n", o); fclose(o);
         char hdr[200]; int hl = snprintf(hdr, sizeof hdr, "HTTP/1.0 %d %s\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n", code, code == 200 ? "OK" : "Not Found", ml);

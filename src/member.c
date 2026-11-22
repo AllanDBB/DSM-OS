@@ -128,13 +128,13 @@ static uint32_t resident_count(void) {
 static void *hb_thread(void *arg) {
     (void)arg; uint32_t seq = 0;
     while (G.running) {
-        seq++;
+        seq++; uint32_t res = resident_count();
         for (uint32_t j = 0; j < G.cfg.n_nodes; j++) {
             if ((int)j == G.self) continue;
             if (hb_fd[j] < 0) hb_fd[j] = net_connect(G.cfg.nodes[j].ip4, cfg_port(&G.cfg, 1, j), 300);
             if (hb_fd[j] < 0) continue;
             heartbeat_t h = {.incarnation = htonl(G.incarnation), .seq = htonl(seq), .free_pages = htonl(__atomic_load_n(&G.free_pages, __ATOMIC_RELAXED)),
-                             .resident_pages = htonl(resident_count()), .load_permille = 0, .ts_ms = 0};
+                             .resident_pages = htonl(res), .load_permille = 0, .ts_ms = 0};
             msg_hdr_t hh = {.magic = DSM_PROTO_MAGIC, .version = DSM_PROTO_VER, .type = M_HEARTBEAT, .src = G.self, .dst = j, .length = sizeof h};
             if (wire_send(hb_fd[j], &hh, &h, sizeof h)) { close(hb_fd[j]); hb_fd[j] = -1; }
         }

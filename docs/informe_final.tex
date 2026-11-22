@@ -138,7 +138,7 @@ complete al menos un acceso (evita el \emph{ping-pong} sin progreso). Ver result
 \section{Concurrencia: señales frente a sockets}\label{sec:conc}
 El manejador de \cx{SIGSEGV} corre en el hilo que falló y solo puede llamar funciones \emph{async-signal-safe}
 (\cx{signal-safety(7)}). Por eso hace solo lo mínimo: (1) lee la dirección de la falla y distingue lectura de escritura; (2) apunta
-la falla en una \emph{ranura} propia del hilo (arreglo de \cx{max\_app\_threads}); (3) la inserta en un anillo MPSC (varios
+la falla en una \emph{ranura} propia del hilo (arreglo de \cx{max\_app\_threads}; la ranura se reclama con una operación atómica y, si no quedan libres, se recicla la de un hilo que ya terminó, comprobado con \cx{tgkill(pid,tid,0)}, que es seguro en señales); (3) la inserta en un anillo MPSC (varios
 productores, un consumidor) con operaciones atómicas; (4) hace \cx{sem\_post} sobre el semáforo del pager y
 (5) \cx{sem\_wait} sobre el semáforo de su ranura. No toma \cx{malloc}, \cx{printf} ni mutex alguno.
 
@@ -155,10 +155,10 @@ encuentro es el par (anillo, semáforo).
 sockets, de modo que dos nodos que se envían grandes cargas a la vez no se trancan. (ii) Ningún hilo mantiene el mutex
 \cx{G.big} (tablas del pager) mientras espera una respuesta; los RPC se hacen fuera de él. (iii) Una transacción por página,
 con orden FIFO. (iv) Las consultas de control usan un hilo por conexión, de modo que dos nodos pueden consultarse entre sí.
-(v) Los candados globales son no recursivos y se conceden en orden de llegada; el administrador es siempre el nodo \cx{id mod N}.
+(v) Los candados globales son no recursivos y se conceden en orden de llegada; el administrador es siempre el nodo \cx{id mod N}, y su tabla (256 objetos activos) libera la entrada cuando el candado queda libre o la barrera se completa.
 
 \textbf{Vencimientos.} Una falla de página sin respuesta vence a los \cx{txn\_timeout\_ms} (\cx{DSM\_E\_TIMEOUT}); los RPC usan el
-mismo límite y \cx{dsm\_lock/barrier} usan \cx{sync\_timeout\_ms}.
+mismo límite y \cx{dsm\_lock/barrier} usan \cx{sync\_timeout\_ms}. Todas las esperas usan \cx{CLOCK\_MONOTONIC}, así que un ajuste del reloj (NTP) no las alarga. Los sockets de salida tienen \cx{SO\_SNDTIMEO} ($2\times$\cx{hb\_timeout\_ms}): un par colgado o desconectado no bloquea para siempre al pager ni al heartbeat.
 
 \textbf{Caída de un nodo.} Al pasar a DOWN/OFFLINE la membresía encola \cx{NODE\_DOWN}; el pager (1) quita al nodo de los
 conjuntos de copias y de \cx{ack\_mask}; (2) marca \cx{LOST} las páginas que solo él tenía modificadas
@@ -247,7 +247,7 @@ App & Descripción\\\midrule
 \cx{filestore} & guarda un archivo grande (95 MiB) repartido entre nodos; otro nodo lo localiza con \cx{dsm\_find} y verifica CRC32.\\\bottomrule
 \end{tabular}}\end{center}
 \section{Pruebas y resultados}\label{sec:pruebas}
-\cx{make test} ejecuta \cx{test/run2.sh} y \cx{test/run3.sh}; ambas pasan, tres corridas seguidas. Mediciones en \emph{loopback} con 2 vCPU
+\cx{make test} ejecuta \cx{test/run2.sh} y \cx{test/run3.sh} (incluye \cx{t\_review} y la validación de configuración); ambas pasan, tres corridas seguidas tras la revisión final. Mediciones en \emph{loopback} con 2 vCPU
 (\emph{no} muestran aceleración: todos los nodos comparten dos núcleos; faltan las mediciones en el laboratorio).
 \begin{center}\tb{
 \begin{tabular}{@{}L{3.5cm}L{4.8cm}@{}}\toprule
@@ -259,10 +259,21 @@ Config. distinta (CRC32) & rechazo, no llega a ONLINE\\
 \cx{t\_e3} (locks, barrera, find/free) & 8\,000 exacto; 3\,000 págs. repartidas\\
 \cx{mm} 1024, 2$\times$2 & 0,70 s; verificación exacta\\
 \cx{sortdsm} 8 M, 2$\times$2 / 6 M, 4 nodos & 1,6 s / 2,6 s; correcto\\
-\cx{filestore} 100 MB & guardar 1,3 s; lectura remota 4,0 s; CRC y \cx{cmp} iguales\\\bottomrule
+\cx{filestore} 100 MB & guardar 1,3 s; lectura remota 4,0 s; CRC y \cx{cmp} iguales\\
+\cx{t\_review} & 200 hilos efímeros con 4 ranuras; 1\,000 candados; 300 barreras\\
+Config. inválida & \cx{[nodes]} con huecos y \cx{max\_msg} pequeño: rechazadas\\
+Nodo colgado (\cx{SIGSTOP}) & DOWN a los 3 s; el hogar recupera la página\\\bottomrule
 \end{tabular}}\end{center}
-Latencia media de falla: 50--240 $\mu$s en loopback. \textbf{Defecto corregido en la fase final:} los hilos de red empezaban a recibir
-\cx{HELLO} antes de inicializar la tabla de miembros, que luego se borraba; el nodo quedaba en JOINING para siempre. Ahora la tabla se inicializa antes de abrir los sockets (40/40 arranques correctos).
+Latencia media de falla: 50--240 $\mu$s en loopback. \subsection{Defectos corregidos en la revisión final}
+\begin{itemize}
+\item \textbf{Arranque:} los hilos de red recibían \cx{HELLO} antes de inicializar la tabla de miembros, que luego se borraba; el nodo podía quedar en JOINING. Ahora la tabla se inicializa antes de abrir sockets (40/40 arranques).
+\item \textbf{Ranuras de falla:} no se reciclaban; un programa que crea y termina hilos agotaba \cx{max\_app\_threads} y abortaba. Ahora se reciclan (la versión anterior falla \cx{t\_review}).
+\item \textbf{Candados:} la tabla del administrador nunca liberaba entradas: con más de 64 ids distintos, \cx{dsm\_lock} devolvía \cx{E\_NO\_MEM} (la versión anterior falla en el candado 127 de \cx{t\_review}).
+\item \textbf{RPC:} una respuesta que llegaba justo al vencer dejaba el semáforo contado y el siguiente RPC de esa ranura recibía \cx{NULL}. Ahora el semáforo se vacía al liberar la ranura.
+\item \textbf{Concesión tardía:} un \cx{PAGE\_GRANT} que llegaba después de vencer la falla se descartaba, y el hogar creía dueño a un nodo que no lo era (una lectura posterior marcaba la página perdida). Ahora se instala.
+\item \textbf{Orden de mensajes diferidos:} con más de 64 páginas retenidas a la vez se podían procesar mensajes de una página fuera de orden; ahora el recorrido se detiene.
+\item \textbf{Validación:} se rechazan mensajes con origen o destino inválido (antes podían indexar fuera de la tabla de nodos) y configuraciones con ids faltantes o \cx{max\_msg} menor que la página.
+\end{itemize}
 
 \section{Manual de usuario}
 \textbf{Compilar:} \cx{make} (gcc, pthreads; Linux x86-64). \textbf{Configurar:} copiar \cx{lab.conf} en todos los nodos,
@@ -296,12 +307,13 @@ Todas las claves y sus valores por omisión están comentadas en \cx{dsm.conf}.
 \item No implementados los extras: ejecución distribuida de procesos y tolerancia a fallos con redundancia.
 \item La lectura secuencial remota está limitada por una falla por página (unos 20 MiB/s); una lectura adelantada sería la mejora principal.
 \item \cx{msg\_crc} reservado, no implementado; solo x86-64.
+\item Las llamadas al sistema que leen o escriben directamente en la DSM (\cx{read(fd, p, n)} con \cx{p} inválida) devuelven \cx{EFAULT} en vez de provocar una falla: use un búfer local con \cx{dsm\_read/dsm\_write}, como \cx{filestore}.
+\item Una aplicación que espera un valor que solo escribiría un nodo caído (p.\,ej. un turno) queda esperando: el DSM detecta la caída, pero la espera es de la aplicación.
 \item Pendiente al cierre: pruebas en computadoras físicas del laboratorio.
 \end{itemize}
 
 \begin{thebibliography}{9}\footnotesize\setlength{\itemsep}{0pt}
 \bibitem{Li89} K. Li, P. Hudak. Memory coherence in shared virtual memory systems. \emph{ACM TOCS} 7(4):321--359, 1989.
 \bibitem{MAN} \emph{Linux man-pages}: memfd\_create(2), mprotect(2), sigaction(2), signal-safety(7), sem\_overview(7), tcp(7). \url{https://man7.org/linux/man-pages/}
-\bibitem{TAN} A. Tanenbaum, M. van Steen. \emph{Distributed Systems}, 3.ª ed., cap. 7 (consistencia y replicación).
 \end{thebibliography}
 \end{document}

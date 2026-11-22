@@ -36,6 +36,7 @@ extern dsm_g_t G;
 
 /* utilidades */
 uint64_t now_ns(void); uint64_t now_ms(void);
+int sem_wait_until(sem_t *s, uint64_t deadline_ns);   /* CLOCK_MONOTONIC; -1 y errno=ETIMEDOUT al vencer */
 uint32_t crc32_buf(uint32_t crc, const void *buf, size_t n);
 void dsm_log(int lvl, const char *fmt, ...);
 #define LOG(l, ...) do { if (G.verbose >= (l)) dsm_log((l), __VA_ARGS__); } while (0)

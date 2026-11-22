@@ -1,5 +1,5 @@
 == 1. Candados, barreras, dsm_find/dsm_free, asignación entre segmentos y writeback al salir (t_e3)
-PASS nodo 0  (fallas 5384, págs recibidas 3385, tiempos agotados 0)
+PASS nodo 0  (fallas 5383, págs recibidas 3385, tiempos agotados 0)
 PASS nodo 1
 nodo 0: asignación que cruza segmentos OK (3000 págs)
 nodo 0: candado global y barrera OK (contador=8000)
@@ -15,9 +15,9 @@ nodo 1: dsm_find/dsm_free OK
   [ OK ] nodo 0 PASS
   [ OK ] nodo 1 PASS
 == 2. Caída (kill -9) de un nodo con una página M y un candado (t_fail)
-[nodo 0  0.612 INF] nodo 1: ONLINE -> SUSPECT (conexión de datos perdida)
-[nodo 0  3.003 INF] página 0 perdida (modificada en el nodo 1)
-[nodo 0  3.003 INF] candado 6 liberado: lo tenía el nodo 1 caído
+[nodo 0  0.206 INF] nodo 1: ONLINE -> SUSPECT (conexión de datos perdida)
+[nodo 0  2.003 INF] página 0 perdida (modificada en el nodo 1)
+[nodo 0  2.003 INF] candado 6 liberado: lo tenía el nodo 1 caído
 nodo 0: el nodo 1 está DOWN; probando la recuperación
 nodo 0: página modificada en el nodo caído marcada como perdida (página perdida)
 nodo 0: candado del nodo caído liberado; páginas no afectadas intactas
@@ -26,19 +26,19 @@ PASS nodo 0 (barrera con nodo caído: nodo caído)
   [ OK ] candado del nodo caído liberado
   [ OK ] barrera con nodo caído no completa
 == 3. Multiplicación de matrices 512x512 (mm), 2 nodos x 2 hilos
-PASS mm N=512 nodos=2 hilos/nodo=2  memoria DSM=6.0 MiB  init 0.03 s  cálculo 0.12 s (2.18 GFLOP/s)  suma(C)=2717881356
-nodo 0: filas 0..255; fallas L/E/mejora 768/512/0; págs recibidas 1280 enviadas 512; latencia media de falla 222 us
-nodo 1: filas 256..511; fallas L/E/mejora 256/256/0; págs recibidas 512 enviadas 1280; latencia media de falla 221 us
+PASS mm N=512 nodos=2 hilos/nodo=2  memoria DSM=6.0 MiB  init 0.02 s  cálculo 0.11 s (2.49 GFLOP/s)  suma(C)=2717881356
+nodo 0: filas 0..255; fallas L/E/mejora 768/512/0; págs recibidas 1280 enviadas 512; latencia media de falla 199 us
+nodo 1: filas 256..511; fallas L/E/mejora 256/256/0; págs recibidas 512 enviadas 1280; latencia media de falla 188 us
   [ OK ] resultado exacto
 == 3b. Multiplicación de matrices 768x768, 4 nodos
-PASS mm N=768 nodos=4 hilos/nodo=1  memoria DSM=13.5 MiB  init 0.07 s  cálculo 0.43 s (2.10 GFLOP/s)  suma(C)=9172918272
+PASS mm N=768 nodos=4 hilos/nodo=1  memoria DSM=13.5 MiB  init 0.07 s  cálculo 0.37 s (2.44 GFLOP/s)  suma(C)=9172918272
   [ OK ] resultado exacto con 4 nodos
 == 4. Ordenamiento paralelo de 8 M enteros (sortdsm), 2 nodos x 2 hilos
 --- dsmctl all allocs (durante la ejecución)
 == Asignaciones alojadas en el nodo 0 (tramos de su segmento) =======================
 ID(hex)   ETIQUETA     CREADOR(nodo:pid)  TRAMO(gpn..gpn)        PÁGS  ORDEN(págs de la asignación)  TOTAL
-00000001  X               0:1780          0        ..7812       7813  0     ..7812                7813
-00000002  Y               0:1780          7813     ..15625      7813  0     ..7812                7813
+00000001  X               0:5652          0        ..7812       7813  0     ..7812                7813
+00000002  Y               0:5652          7813     ..15625      7813  0     ..7812                7813
 == Asignaciones alojadas en el nodo 1 (tramos de su segmento) =======================
 ID(hex)   ETIQUETA     CREADOR(nodo:pid)  TRAMO(gpn..gpn)        PÁGS  ORDEN(págs de la asignación)  TOTAL
 (sin asignaciones en este nodo)
@@ -46,19 +46,32 @@ ID(hex)   ETIQUETA     CREADOR(nodo:pid)  TRAMO(gpn..gpn)        PÁGS  ORDEN(p�
 Nodos (vista del nodo local)== Nodos (visto desde el nodo 0) =====================================================
 Nodo 0 — estadísticas== Estadísticas del nodo 0 (activo 1 s) ============================================
 Nodo 0 — asignaciones== Asignaciones alojadas en el nodo 0 (tramos de su segmento) =======================
-Nodo 1 — estadísticas== Estadísticas del nodo 1 (activo 1 s) ============================================
+Nodo 0 — tabla de páginas (primeras 32)== Tabla de páginas del nodo 0 (páginas de su segmento y copias remotas residentes) ===
   [ OK ] HTML global muestra a los dos nodos
-PASS sortdsm N=8000000 (30.5 MiB x2) nodos=2 hilos/nodo=2 fragmentos=4  fase1 0.77 s  mezclas 1.07 s  total 1.85 s  (4.33 M elem/s)
-nodo 0: fallas L/E/mejora 3907/1/3907; págs recibidas 3908 enviadas 3908; latencia media de falla 123 us
-nodo 1: fallas L/E/mejora 1/3907/1; págs recibidas 3908 enviadas 3908; latencia media de falla 223 us
+PASS sortdsm N=8000000 (30.5 MiB x2) nodos=2 hilos/nodo=2 fragmentos=4  fase1 0.83 s  mezclas 0.86 s  total 1.69 s  (4.73 M elem/s)
+nodo 0: fallas L/E/mejora 3907/1/3907; págs recibidas 3908 enviadas 3908; latencia media de falla 96 us
+nodo 1: fallas L/E/mejora 1/3907/1; págs recibidas 3908 enviadas 3908; latencia media de falla 238 us
   [ OK ] datos ordenados y conservados
 == 4b. Ordenamiento de 6 M enteros, 4 nodos
-PASS sortdsm N=6000000 (22.9 MiB x2) nodos=4 hilos/nodo=1 fragmentos=4  fase1 0.69 s  mezclas 2.24 s  total 2.93 s  (2.05 M elem/s)
+PASS sortdsm N=6000000 (22.9 MiB x2) nodos=4 hilos/nodo=1 fragmentos=4  fase1 0.65 s  mezclas 2.03 s  total 2.68 s  (2.24 M elem/s)
   [ OK ] ordenamiento correcto con 4 nodos
 == 5. Archivo de 100 MB repartido entre dos nodos (filestore): guardar en nodo 0, leer y reescribir desde nodo 1
-nodo 0: archivo de 100000000 bytes (95.4 MiB) guardado en la DSM, crc32=279a5f4f, 1.23 s
-PASS nodo 1: leyó 100000000 bytes por la red, crc32=279a5f4f (esperado 279a5f4f), 4.45 s (21.4 MiB/s)
+nodo 0: archivo de 100000000 bytes (95.4 MiB) guardado en la DSM, crc32=5968bd72, 1.42 s
+PASS nodo 1: leyó 100000000 bytes por la red, crc32=5968bd72 (esperado 5968bd72), 4.30 s (22.2 MiB/s)
   [ OK ] CRC32 coincide en el nodo 1
   [ OK ] el archivo reescrito es idéntico (cmp)
+== 6. Regresión de la revisión final: hilos efímeros (reciclaje de ranuras), 1000 candados, 300 barreras (t_review)
+PASS nodo 0: 200 hilos efímeros con 4 ranuras, suma=400
+PASS nodo 0: 1000 candados distintos
+PASS nodo 0: 300 rondas de barrera
+PASS nodo 1: 200 hilos efímeros con 4 ranuras, suma=400
+PASS nodo 1: 1000 candados distintos
+PASS nodo 1: 300 rondas de barrera
+  [ OK ] 200 hilos efímeros con 4 ranuras
+  [ OK ] 1000 candados distintos
+  [ OK ] 300 rondas de barrera
+== 7. Validación de configuración (nodo faltante, max_msg pequeño)
+  [ OK ] se rechaza [nodes] con huecos
+  [ OK ] se rechaza max_msg menor que la página
 
 TODAS LAS PRUEBAS PASARON

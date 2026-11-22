@@ -5,7 +5,7 @@
 #include "internal.h"
 #include <arpa/inet.h>
 
-#define MAX_SYNC 64
+#define MAX_SYNC 256                 /* objetos activos a la vez por administrador; se liberan al quedar sin uso */
 #define MAX_WAIT 128
 typedef struct { uint8_t node; uint32_t txn; } waiter_t_;
 typedef struct {
@@ -17,6 +17,10 @@ enum { S_LOCK = 1, S_BARRIER = 2 };
 static void sm_hton(sync_msg_t *s) { s->sync_id = htonl(s->sync_id); s->count = htonl(s->count); s->generation = htonl(s->generation); s->waiter_node = htons(s->waiter_node); }
 static void sm_ntoh(sync_msg_t *s) { sm_hton(s); }
 
+static sync_t *find(uint32_t id, int type) {
+    for (int i = 0; i < MAX_SYNC; i++) if (tab[i].used && tab[i].id == id && tab[i].type == type) return &tab[i];
+    return NULL;
+}
 static sync_t *get(uint32_t id, int type) {
     sync_t *free_slot = NULL;
     for (int i = 0; i < MAX_SYNC; i++) {
@@ -33,7 +37,7 @@ static void grant_next(sync_t *s) {
     if (s->nwait > 0) {
         waiter_t_ w = s->w[0]; memmove(&s->w[0], &s->w[1], (s->nwait - 1) * sizeof w); s->nwait--;
         s->held = 1; s->holder = w.node; reply(w.node, M_LOCK_GRANT, s->id, w.txn, F_LAST, 0);
-    } else { s->held = 0; }
+    } else { s->held = 0; s->used = 0; }           /* libre y sin espera: la entrada se recicla */
 }
 
 void sync_handle_msg(msg_t *m) {
@@ -42,23 +46,25 @@ void sync_handle_msg(msg_t *m) {
     memcpy(&sm, m->pl, sizeof sm); sm_ntoh(&sm);
     if (m->h.type == M_LOCK_ACQUIRE) {
         sync_t *s = get(sm.sync_id, S_LOCK);
-        if (!s) { reply(src, M_LOCK_GRANT, sm.sync_id, txn, 0, DSM_E_NO_MEM); return; }
+        if (!s) { LOG(0, "tabla de candados llena (%d)", MAX_SYNC); reply(src, M_LOCK_GRANT, sm.sync_id, txn, 0, DSM_E_NO_MEM); return; }
         if (!s->held) { s->held = 1; s->holder = src; reply(src, M_LOCK_GRANT, s->id, txn, F_LAST, 0); }
         else if (s->nwait < MAX_WAIT) { s->w[s->nwait].node = src; s->w[s->nwait].txn = txn; s->nwait++; }
         else reply(src, M_LOCK_GRANT, s->id, txn, 0, DSM_E_BUSY);
     } else if (m->h.type == M_LOCK_RELEASE) {
-        sync_t *s = get(sm.sync_id, S_LOCK);
+        sync_t *s = find(sm.sync_id, S_LOCK);
         if (!s || !s->held || s->holder != src) { if (txn) reply(src, M_LOCK_GRANT, sm.sync_id, txn, 0, DSM_E_NOT_OWNER); return; }
         grant_next(s); if (txn) reply(src, M_LOCK_GRANT, s->id, txn, 0, 0);
     } else if (m->h.type == M_BARRIER_ARRIVE) {
         sync_t *s = get(sm.sync_id, S_BARRIER);
-        if (!s || sm.count == 0 || s->nwait >= MAX_WAIT) { reply(src, M_BARRIER_RELEASE, sm.sync_id, txn, 0, s ? DSM_E_BUSY : DSM_E_NO_MEM); return; }
+        if (!s || sm.count == 0 || sm.count > MAX_WAIT || s->nwait >= MAX_WAIT) {
+            if (s && !s->nwait) s->used = 0;
+            reply(src, M_BARRIER_RELEASE, sm.sync_id, txn, 0, !s ? DSM_E_NO_MEM : sm.count == 0 || sm.count > MAX_WAIT ? DSM_E_INVAL : DSM_E_BUSY); return; }
         if (s->nwait == 0) s->target = sm.count;
         else if (sm.count != s->target) { reply(src, M_BARRIER_RELEASE, s->id, txn, 0, DSM_E_INVAL); return; }
         s->w[s->nwait].node = src; s->w[s->nwait].txn = txn; s->nwait++;
         if ((uint32_t)s->nwait == s->target) {
             for (int i = 0; i < s->nwait; i++) reply(s->w[i].node, M_BARRIER_RELEASE, s->id, s->w[i].txn, 0, 0);
-            s->nwait = 0; }
+            s->nwait = 0; s->used = 0; }
     }
 }
 
@@ -78,7 +84,7 @@ void sync_node_down(int n) {
         if (s->type == S_LOCK) { s->nwait = keep; if (s->held && s->holder == n) { LOG(1, "candado %u liberado: lo tenía el nodo %d caído", s->id, n); grant_next(s); } }
         else if (had) {                                                    /* barrera con un participante caído: no puede completarse */
             for (int j = 0; j < keep; j++) reply(s->w[j].node, M_BARRIER_RELEASE, s->id, s->w[j].txn, 0, DSM_E_NODE_DOWN);
-            s->nwait = 0; }
+            s->nwait = 0; s->used = 0; }
     }
 }
 
