@@ -1,0 +1,56 @@
+== 1. Coherencia MSI, asignación local y remota, dsm_read/dsm_write (t_basic)
+--- dsmctl nodes (nodo 0)
+== Nodos (visto desde el nodo 0) =====================================================
+NODO  IP              ESTADO   MEM(pág)  LIBRES  RESIDENTES  ÚLT.HEARTBEAT
+   0  127.0.0.1       ONLINE       2048    2032           0  (este nodo)
+   1  127.0.0.1       ONLINE       2048    2044          16  hace 0.5 s
+--- dsmctl stats (nodo 1)
+== Estadísticas del nodo 1 (activo 3 s) ============================================
+fallas de lectura      24
+fallas de escritura    0
+mejoras S->M           17
+páginas enviadas       21
+páginas recibidas      21
+INVALIDATE enviados    1
+INVALIDATE recibidos   0
+FETCH enviados/recib.  5 / 16
+WRITEBACK enviados     0
+mensajes tx/rx         71 / 71
+bytes tx/rx            88936 / 89076
+latencia de falla      media 115 us, máx 331 us
+tiempos agotados       0
+páginas I/S/M          8172 / 20 / 0
+segmento propio        4 asignadas, 2044 libres
+páginas residentes     16 (remotas)
+--- dsmctl pages 0 4 (nodo 0)
+== Tabla de páginas del nodo 0 (páginas de su segmento y copias remotas residentes) ===
+GPN     DIRECCIÓN          HOGAR  LOCAL  DIR       DUEÑO  COPIAS      VER  ASIGNACIÓN  ORDEN  ETIQUETA
+0       0x200000000000      0  S      SHARED        -  0x00000003  4    00000001    0      A
+1       0x200000001000      0  S      SHARED        -  0x00000003  4    00000001    1      A
+2       0x200000002000      0  S      SHARED        -  0x00000003  4    00000001    2      A
+3       0x200000003000      0  S      SHARED        -  0x00000003  4    00000001    3      A
+  [ OK ] nodo 0 terminó con PASS
+  [ OK ] nodo 1 terminó con PASS
+  [ OK ] coherencia local<->remota
+  [ OK ] asignación en segmento remoto
+  [ OK ] página sin asignar da error limpio en dsm_read
+== 2. Contador atómico: 2 nodos x 4 hilos x 10 M incrementos sobre la misma página (t_counter)
+PASS nodo 0: contador=80000000 esperado=80000000  (1.72 s, 216 fallas, 216 págs recibidas)
+PASS nodo 1: contador=80000000 esperado=80000000  (1.73 s, 217 fallas, 168 págs recibidas)
+  [ OK ] contador exacto en nodo 0
+  [ OK ] contador exacto en nodo 1
+== 3. Rebote de página: 300 turnos por nodo (t_pingpong)
+PASS nodo 0: contador=600 esperado=600, 0.31 s, 1913 traslados/s, latencia de falla media 284 us (máx 647 us), fallas L/E/mejora 300/0/299
+PASS nodo 1: contador=600 esperado=600, 0.31 s, 1923 traslados/s, latencia de falla media 288 us (máx 706 us), fallas L/E/mejora 300/0/300
+  [ OK ] ping-pong correcto
+== 4. Rechazo por configuración distinta (CRC32 en HELLO)
+  [ OK ] el nodo 0 rechaza al nodo 1
+  [ OK ] los nodos no llegan a ONLINE
+== 5. Detección de falla de un nodo (kill -9)
+== Nodos (visto desde el nodo 0) =====================================================
+NODO  IP              ESTADO   MEM(pág)  LIBRES  RESIDENTES  ÚLT.HEARTBEAT
+   0  127.0.0.1       ONLINE       2048    2032           0  (este nodo)
+   1  127.0.0.1       DOWN            -       -           -  hace 3.5 s
+  [ OK ] nodo 1 pasa a DOWN en el nodo 0
+
+TODAS LAS PRUEBAS PASARON

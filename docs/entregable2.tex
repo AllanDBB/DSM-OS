@@ -1,0 +1,147 @@
+\documentclass[9pt,twocolumn,a4paper]{extarticle}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\renewcommand{\figurename}{Figura}\renewcommand{\tablename}{Tabla}\renewcommand{\abstractname}{Resumen}
+\usepackage[margin=1.5cm,columnsep=0.7cm,top=1.6cm,bottom=1.6cm]{geometry}
+\usepackage{microtype}
+\usepackage{booktabs,array}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage{titlesec}
+\usepackage{enumitem}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black,citecolor=blue!50!black]{hyperref}
+\usepackage{xcolor}
+\usepackage{caption}
+\captionsetup{font=footnotesize,labelfont=bf,skip=2pt}
+\setlist{nosep,leftmargin=1.1em,itemsep=0.5pt}
+\titleformat{\section}{\large\bfseries\sffamily}{\thesection.}{0.4em}{}
+\titleformat{\subsection}{\normalsize\bfseries\sffamily}{\thesubsection}{0.4em}{}
+\titlespacing*{\section}{0pt}{7pt}{3pt}
+\titlespacing*{\subsection}{0pt}{5pt}{2pt}
+\setlength{\parskip}{2pt}\setlength{\parindent}{0pt}
+\renewcommand{\arraystretch}{1.08}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\lstset{basicstyle=\ttfamily\scriptsize,breaklines=true,frame=single,framerule=0.3pt,xleftmargin=2pt,xrightmargin=2pt,
+  aboveskip=3pt,belowskip=3pt,columns=fullflexible,showstringspaces=false,language=C}
+\newcommand{\cx}[1]{\texttt{\small #1}}
+\newcommand{\tb}[1]{{\footnotesize #1}}
+\emergencystretch=2em\tolerance=1500
+
+\begin{document}
+\twocolumn[
+\begin{center}
+{\LARGE\bfseries\sffamily DSM: Prototipo 1 y Arquitectura Actualizada\par}
+\vspace{2pt}{\large Entregable 2\par}\vspace{3pt}
+IC-6600 Principios de Sistemas Operativos · ITCR · II-2026 · Prof. M.Sc. Esteban Arias-Méndez\\
+Allan David Bolaños Barrientos (carné 2024145458)\\
+Fecha de entrega: 13 de noviembre de 2026\vspace{4pt}
+\end{center}
+\begin{abstract}
+\noindent\small Se entrega una primera implementación funcional de la arquitectura del Entregable 1: unas 1\,400 líneas de C que
+ya mueven páginas entre dos nodos con coherencia MSI, asignan memoria local y en un segmento remoto, detectan la caída de un
+nodo y se consultan con \cx{dsmctl}. El documento resume qué se implementó, qué cambió respecto al diseño y por qué, la evidencia
+de pruebas y lo que queda para el Entregable 3.
+\end{abstract}\vspace{4pt}]
+
+\section{Alcance del Prototipo 1}
+\begin{center}\tb{
+\begin{tabular}{@{}L{3.2cm}L{2.2cm}L{1.9cm}@{}}\toprule
+Función prevista para E2 & Estado & Archivo\\\midrule
+Configuración y CRC32 & hecho & \cx{config.c}\\
+Ingreso HELLO/ACK, heartbeat & hecho & \cx{member.c}\\
+Ventana \cx{memfd} doble mapeo & hecho & \cx{dsm.c}\\
+SIGSEGV mínimo + pager & hecho & \cx{pager.c}\\
+PAGE\_REQUEST, PAGE\_DATA, INVALIDATE & hecho (+GRANT, FETCH) & \cx{pager.c}\\
+Asignación local y remota & hecho (1 seg.) & \cx{dsm.c}\\
+\cx{dsmctl nodes}, \cx{stats} & hecho (+\cx{pages}) & \cx{ctl.c}\\\bottomrule
+\end{tabular}}\end{center}
+El MSI quedó completo, incluido \cx{FETCH}, que el plan ubicaba en E3, porque con dos nodos es imposible leer una página que el
+otro nodo tiene modificada sin él.
+
+\section{Arquitectura actualizada}
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\tiny,box/.style={draw,rounded corners=1.5pt,minimum height=0.45cm,align=center,inner sep=2pt,fill=#1}]
+\node[box=blue!8,minimum width=8.3cm] (app) at (0,0) {Hilos de usuario: punteros, \cx{dsm\_read/write}};
+\node[box=orange!15,minimum width=4.05cm] (sig) at (-2.12,-0.85) {SIGSEGV $\to$ cola MPSC};
+\node[box=orange!20,minimum width=4.05cm] (pg) at (2.12,-0.85) {\textbf{Pager único} (MSI)};
+\node[box=green!10,minimum width=2.65cm] (nl) at (-2.8,-1.8) {Lector por\\conexión};
+\node[box=green!10,minimum width=2.65cm] (cn) at (0,-1.8) {Conector\\+ Heartbeat};
+\node[box=green!10,minimum width=2.65cm] (ct) at (2.8,-1.8) {Control\\(\cx{dsmctl})};
+\node[box=gray!15,minimum width=8.3cm] (mm) at (0,-2.75) {Ventana: vista app (\cx{mprotect}) $\Leftrightarrow$ vista sistema};
+\node[box=white,minimum width=8.3cm] (net) at (0,-3.4) {TCP: canal de datos por par + heartbeat};
+\draw[-{Stealth}] (app) -- (sig); \draw[-{Stealth}] (sig) -- (pg); \draw[-{Stealth}] (nl) -- (pg);
+\end{tikzpicture}
+\caption{Nodo en el Prototipo 1. Cola de entrada compartida, un solo hilo toca directorio y tabla de páginas.}
+\end{figure}
+El flujo de una falla: el manejador calcula \cx{gpn} y tipo de acceso, publica una petición en una cola sin bloqueos y duerme en su
+semáforo; el pager la convierte en \cx{PAGE\_REQUEST} (o en un mensaje local si el nodo es el hogar), instala la página al llegar
+\cx{PAGE\_DATA}/\cx{PAGE\_GRANT} (copia primero, \cx{mprotect} después) y despierta a todos los hilos que esperaban esa página.
+
+\section{Cambios respecto al diseño del Entregable 1}
+\begin{center}\tb{
+\begin{tabular}{@{}L{1.9cm}L{5.7cm}@{}}\toprule
+Cambio & Qué se hizo y por qué\\\midrule
+Un solo pager serializa la coherencia & Se omitió \cx{page\_sem[256]}: el pager es el único que modifica tabla y directorio. Solo \cx{node\_mutex} (\cx{G.big}) protege asignación y consultas. Más simple y sin carreras; es el cuello de botella si hubiera muchos nodos.\\
+Sin hilos TX ni \cx{epoll} & Un hilo lector por conexión mete los mensajes en una cola de entrada sin límite; el envío es directo bajo un mutex por par. No hay interbloqueo porque los lectores siempre drenan. Los TX dedicados vuelven si el envío bloquea en pruebas de estrés.\\
+Mensajes locales (R=H) & Se mantienen como mensajes por la misma cola, para que el hogar sea una sola máquina de estados. Solo la entrega de datos al propio hogar es directa (el marco ya es válido).\\
+ONLINE exige dos canales & Un nodo era ONLINE al llegar su HELLO, antes de tener canal de salida: el primer \cx{PAGE\_DATA} se perdía. Ahora ONLINE = HELLO recibido \emph{y} canal propio listo. Error hallado en las primeras pruebas.\\
+\cx{HELLO\_ACK}/\cx{ERROR} & Van por el mismo socket de la conexión que trajo el HELLO; el conector también lee su socket de salida.\\
+Retención mínima & Tabla de 256 entradas y cola de aplazados en orden FIFO por página (un \cx{PAGE\_DATA} no adelanta a un \cx{INVALIDATE} aplazado). Temporizador en ns.\\
+\cx{dsm\_read/write} & Adquieren páginas por el pager \emph{sin señal} y devuelven errores (\cx{E\_NOT\_ALLOC}, \cx{E\_NODE\_DOWN}). Un acceso directo a página no asignada aborta el proceso con mensaje.\\
+Asignación remota & \cx{ALLOC\_RESERVE} $\to$ \cx{ALLOC\_REPLY} $\to$ \cx{ALLOC\_COMMIT}; \cx{ALLOC\_ABORT} si falla. Páginas nuevas nacen en M en su hogar. Aún sin vencimiento de reservas ni cruce de segmentos.\\
+Configuración & \cx{node\_mem} admite sufijos K/M/G; el CRC incluye la lista de nodos; \cx{node\_id}=$-1$ se deduce por IP (si es ambiguo, error).\\
+Estadísticas & Latencia de falla: suma acumulada y promedio calculado al consultar.\\
+\cx{msg\_crc} & Campo presente, validación pendiente (TCP ya detecta corrupción en la práctica).\\\bottomrule
+\end{tabular}}\end{center}
+
+\section{Evidencia de pruebas}
+Dos procesos en una misma máquina (loopback, 2 núcleos). \cx{make test} ejecuta todo y deja la salida en \cx{docs/test-output.txt}.
+\begin{center}\tb{
+\begin{tabular}{@{}L{2.6cm}L{5.1cm}@{}}\toprule
+Prueba & Resultado\\\midrule
+\cx{t\_basic}: MSI y asignación & Lecturas y escrituras cruzadas entre nodos correctas (I$\to$S$\to$M, \cx{INVALIDATE}, \cx{FETCH}). Asignación en segmento remoto, \cx{dsm\_read/write} y error limpio al leer página sin asignar.\\
+\cx{t\_counter}: $2\times4$ hilos, $10^7$ \cx{fetch\_add} c/u en una página & Total exacto: 80\,000\,000. Solo $\sim$270 traslados de página por nodo en 1,1 s.\\
+\cx{t\_pingpong}: cada incremento exige trasladar la página & 300 turnos por nodo correctos. Con \cx{min\_hold\_us}=1000: $\sim$750 turnos/s; =100: $\sim$3\,000/s; =0: $\sim$870/s. Latencia de falla media 0,09--0,7 ms.\\
+Config distinta (CRC) & El nodo 0 rechaza al 1 con \cx{E\_CONFIG}; ninguno llega a ONLINE.\\
+\cx{kill -9} de un nodo & El otro lo marca SUSPECT y luego DOWN a los 2 s; \cx{dsmctl nodes} lo muestra.\\\bottomrule
+\end{tabular}}\end{center}
+\textbf{Defectos hallados al probar:} (1) ONLINE prematuro, ver arriba. (2) El semáforo del pager se inicializaba \emph{después} de lanzar
+el hilo: algunas corridas perdían despertares y cada transacción esperaba el tiempo máximo de 200 ms (latencia media de falla
+$\approx$200 ms con la CPU ociosa). Se detectó con \cx{gdb} y un registro de despertares por tiempo; corregido y repetido 12 veces sin
+variación.
+
+\textbf{Retención mínima:} sin ella (=0) el contador atómico con hilos competidores podía repetir fallas sin avanzar; con 100 µs ya
+funciona. El valor por omisión (1000 µs) se conserva hasta medir en las computadoras del laboratorio.
+
+\section{Uso}
+\begin{lstlisting}
+make && make test
+./apps/t_basic test/test.conf 0 8000   # terminal 1
+./apps/t_basic test/test.conf 1 8000   # terminal 2
+./tools/dsmctl -c test/test.conf -n 0 nodes
+./tools/dsmctl -c test/test.conf -n 1 stats
+./tools/dsmctl -c test/test.conf -n 0 pages 0 16
+\end{lstlisting}
+En el laboratorio basta cambiar las IP en \cx{[nodes]} (mismo archivo en todas) y usar \cx{node\_id}=$-1$ o el número de nodo.
+Código fuente: \cx{src/} (1\,100 líneas), \cx{include/}, \cx{tools/}, \cx{apps/}, \cx{test/}; sin dependencias fuera de glibc.
+
+\section{Limitaciones conocidas y plan para E3}
+\begin{itemize}
+\item \textbf{Un nodo que sale con páginas en M las pierde}: \cx{dsm\_finalize} aún no devuelve datos al hogar. Las pruebas esperan a que el par termine.
+\item Sin reemplazo de páginas (\cx{cache\_pages} no se aplica), \cx{WRITEBACK} ni \cx{EVICT\_NOTICE}.
+\item Sin tiempos de espera por transacción: si un nodo cae a mitad de un \cx{INVALIDATE} o \cx{FETCH}, el hilo queda esperando.
+\item Asignación en un solo segmento; faltan \cx{dsm\_free}, \cx{dsm\_find}, candados, barreras, página HTML y tablas globales.
+\item Solo x86-64 (el tipo de acceso se lee de \cx{REG\_ERR}); \cx{memfd\_create} sin respaldo \cx{shm\_open}.
+\item Rendimiento medido solo en loopback; las cifras en red real se tomarán en el laboratorio.
+\end{itemize}
+\textbf{E3 (20 nov):} \cx{WRITEBACK}/reemplazo y devolución al salir, vencimiento de transacciones y reservas, asignación entre
+segmentos, \cx{dsm\_free}/\cx{dsm\_find}, candados y barreras, las dos aplicaciones de validación, HTML y tablas globales.
+
+\begin{thebibliography}{9}\footnotesize\setlength{\itemsep}{0pt}
+\bibitem{Li89} K. Li, P. Hudak. Memory coherence in shared virtual memory systems. \emph{ACM TOCS} 7(4):321--359, 1989. \href{https://doi.org/10.1145/75104.75105}{doi:10.1145/75104.75105}
+\bibitem{MAN} \emph{Linux man-pages}: memfd\_create(2), mprotect(2), sigaction(2), signal-safety(7), sem\_overview(7). \url{https://man7.org/linux/man-pages/}
+\end{thebibliography}
+\end{document}

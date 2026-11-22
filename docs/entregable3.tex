@@ -1,0 +1,230 @@
+\documentclass[9pt,twocolumn,a4paper]{extarticle}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\renewcommand{\figurename}{Figura}\renewcommand{\tablename}{Tabla}\renewcommand{\abstractname}{Resumen}
+\usepackage[margin=1.5cm,columnsep=0.7cm,top=1.6cm,bottom=1.6cm]{geometry}
+\usepackage{microtype}
+\usepackage{booktabs,array}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage{titlesec}
+\usepackage{enumitem}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black,citecolor=blue!50!black]{hyperref}
+\usepackage{xcolor}
+\usepackage{caption}
+\captionsetup{font=footnotesize,labelfont=bf,skip=2pt}
+\setlist{nosep,leftmargin=1.1em,itemsep=0.5pt}
+\titleformat{\section}{\large\bfseries\sffamily}{\thesection.}{0.4em}{}
+\titleformat{\subsection}{\normalsize\bfseries\sffamily}{\thesubsection}{0.4em}{}
+\titlespacing*{\section}{0pt}{7pt}{3pt}
+\titlespacing*{\subsection}{0pt}{5pt}{2pt}
+\setlength{\parskip}{2pt}\setlength{\parindent}{0pt}
+\renewcommand{\arraystretch}{1.08}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\lstset{basicstyle=\ttfamily\scriptsize,breaklines=true,frame=single,framerule=0.3pt,xleftmargin=2pt,xrightmargin=2pt,
+  aboveskip=3pt,belowskip=3pt,columns=fullflexible,showstringspaces=false,language=C}
+\newcommand{\cx}[1]{\texttt{\small #1}}
+\newcommand{\tb}[1]{{\footnotesize #1}}
+\emergencystretch=2em\tolerance=1500
+
+\renewcommand{\refname}{Referencias}
+\begin{document}
+\twocolumn[
+\begin{center}
+{\LARGE\bfseries\sffamily DSM: Prototipo 2 y Arquitectura Actualizada\par}
+\vspace{2pt}{\large Entregable 3\par}\vspace{3pt}
+IC-6600 Principios de Sistemas Operativos · ITCR · II-2026 · Prof. M.Sc. Esteban Arias-Méndez\\
+Allan David Bolaños Barrientos (carné 2024145458) · puertos asignados 28200--28299\\
+Fecha de entrega: 20 de noviembre de 2026\vspace{4pt}
+\end{center}
+\begin{abstract}
+\noindent\small El Prototipo 2 completa el sistema: asignación que reparte una región entre varios nodos, \cx{dsm\_free} y
+\cx{dsm\_find}, candados y barreras globales, devolución de páginas al salir un nodo, vencimiento de transacciones y
+limpieza ante la caída de un nodo, consultas de todo el sistema (texto y HTML) y tres aplicaciones reales sobre la API
+(multiplicación de matrices, ordenamiento paralelo y almacén de archivos grandes). Este documento resume los cambios
+respecto al Prototipo 1, el protocolo ampliado, la API completa y las pruebas. El código pasó de 1\,100 a 1\,800 líneas
+de biblioteca más 190 de aplicaciones.
+\end{abstract}\vspace{4pt}]
+
+\section{Cambios respecto al Prototipo 1}
+\begin{center}\tb{
+\begin{tabular}{@{}L{2.9cm}L{1.9cm}L{3.5cm}@{}}\toprule
+Función & E2 & E3\\\midrule
+Asignación & un segmento & + cruza segmentos, \cx{free}, \cx{find}, tabla por proceso\\
+Salida de un nodo & pierde págs. M & \cx{WRITEBACK} al hogar\\
+Nodo caído & hilos colgados & \cx{NODE\_DOWN}: limpia y marca páginas perdidas\\
+Falla pendiente & sin límite & vence a \cx{txn\_timeout\_ms}\\
+Sincronización & --- & candados, barreras\\
+Consulta global & por nodo & \cx{dsmctl all}, HTML \cx{/global}\\
+Aplicaciones & pruebas & \cx{mm}, \cx{sortdsm}, \cx{filestore}\\\bottomrule
+\end{tabular}}\end{center}
+Los defectos del E2 listados como limitaciones quedaron resueltos, salvo el reemplazo de páginas
+(\cx{cache\_pages}), que no se implementa: cada nodo puede retener copias de toda la ventana, así que
+\cx{node\_mem} $\times$ nodos debe caber en su RAM.
+
+\section{Arquitectura actualizada}
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\tiny,box/.style 2 args={draw,rounded corners=1.5pt,align=center,inner sep=2pt,fill=#1,text width=#2,minimum height=0.45cm}]
+\node[box={blue!8}{7.9cm}] (app) at (0,0) {Aplicación: hilos de usuario, \cx{dsm\_alloc/free/find/lock/barrier}};
+\node[box={orange!15}{3.7cm}] (sig) at (-2.1,-0.9) {SIGSEGV $\to$ cola MPSC};
+\node[box={orange!20}{3.7cm}] (pg) at (2.1,-0.9) {\textbf{Pager único}: MSI, asignaciones, candados};
+\node[box={green!10}{1.7cm}] (nl) at (-3.1,-1.85) {Lector por conexión};
+\node[box={green!10}{1.7cm}] (cn) at (-1.05,-1.85) {Conector + Heartbeat};
+\node[box={green!10}{1.7cm}] (ct) at (1.05,-1.85) {Control y HTTP};
+\node[box={green!10}{1.7cm}] (fl) at (3.1,-1.85) {Cierre (\cx{WRITEBACK})};
+\node[box={gray!15}{7.9cm}] (mm) at (0,-2.75) {Ventana: vista app (\cx{mprotect}) $\Leftrightarrow$ vista sistema};
+\node[box={white}{7.9cm}] (net) at (0,-3.4) {TCP: datos por par + heartbeat + control};
+\draw[-{Stealth}] (app) -- (sig); \draw[-{Stealth}] (sig) -- (pg); \draw[-{Stealth}] (nl) -- (pg);
+\end{tikzpicture}
+\caption{Arquitectura del nodo. Solo el pager modifica directorio, tabla de páginas y tablas de candados.}
+\end{figure}
+La estructura de E2 se mantiene. Los candados y barreras se atienden en el pager (mismo hilo que serializa la coherencia),
+por lo que no necesitan estructuras propias protegidas. Control y HTTP atienden cada conexión en su propio hilo para que
+dos nodos puedan consultarse entre sí sin interbloqueo.
+
+\section{Diseño de las mejoras}
+\subsection{Asignación por tramos}
+Cada asignación se guarda como uno o varios \emph{tramos}, uno por nodo que aloja páginas, en una tabla de 64 B por entrada
+(\cx{alloc\_entry\_t}): id, proceso y nodo creador, etiqueta, inicio, páginas del tramo y total, y el \emph{orden} de la primera
+página dentro de la asignación (\cx{first\_seq}); cada entrada del directorio guarda además el orden de su página. Con esto
+\cx{dsmctl allocs} y \cx{pages} muestran qué proceso posee cada página y en qué orden.
+
+\textbf{Asignación mayor que un segmento.} Si ningún nodo tiene un tramo libre suficiente, el nodo consulta a todos
+(\cx{ALLOC\_QUERY}: páginas libres al inicio, al final y tramo mayor) y busca nodos contiguos $k<m$ tales que la asignación
+use la cola libre de $k$, los segmentos completos entre ambos y la cabeza libre de $m$. Reserva cada tramo con dirección
+exacta (\cx{F\_EXACT}), confirma todos con \cx{ALLOC\_COMMIT} y, si uno falla, aborta los ya reservados y prueba otra
+combinación. Como el espacio global es contiguo, el puntero devuelto sirve de forma transparente (\cx{filestore} guarda
+95 MiB repartidos en dos nodos con segmentos de 64 MiB).
+
+\textbf{Liberación y búsqueda.} \cx{dsm\_free(p)} libera el primer tramo en su hogar y sigue con los siguientes según
+el total; el hogar envía \cx{INVALIDATE} con \cx{F\_DISCARD} a todo nodo con copia, incluso en M, y deja la página en cero,
+de modo que una reasignación nunca ve datos viejos. \cx{dsm\_find(tag)} pregunta a cada nodo por la etiqueta
+(\cx{ALLOC\_FIND}); no hay tabla replicada, así que un nodo que llega tarde la encuentra igual.
+
+\subsection{Salida ordenada}
+\cx{dsm\_finalize} recorre las páginas M cuyo hogar es otro nodo y las devuelve con \cx{PAGE\_WRITEBACK}; espera los
+\cx{WRITEBACK\_ACK} (máx. 5 s) y recién entonces envía \cx{GOODBYE}. Si el hogar tenía un \cx{FETCH} pendiente al
+dueño que sale, el \cx{WRITEBACK} lo contesta (mismos datos, mismo camino que \cx{FETCH\_DATA}); el \cx{NACK} que el dueño
+envía después se descarta por obsoleto. Los datos de un nodo que sale \emph{como hogar} desaparecen con su segmento.
+
+\subsection{Caída de un nodo}
+Cuando un nodo pasa a DOWN u OFFLINE, el módulo de membresía encola un evento interno \cx{NODE\_DOWN} que procesa el pager:
+(1) quita al nodo de todas las listas de copias; (2) si había invalidaciones pendientes de él, las da por recibidas y
+continúa; (3) una página \emph{modificada} en el nodo caído pasa al estado nuevo \cx{DIR\_LOST} y las siguientes peticiones
+reciben \cx{DSM\_E\_LOST}, en vez de datos viejos; (4) los hilos que esperaban páginas hogar del nodo caído se despiertan
+con \cx{DSM\_E\_NODE\_DOWN}; (5) se liberan los candados que tenía y las barreras con participantes caídos terminan con error.
+Además, toda falla de página pendiente vence tras \cx{txn\_timeout\_ms} (\cx{DSM\_E\_TIMEOUT}). Las peticiones de un
+solicitante caído se descartan y, si completaban su turno, el hogar conserva la página.
+
+\subsection{Candados y barreras}
+El objeto \cx{id} lo administra el nodo \cx{id mod N}; el cliente usa RPC síncrono con vencimiento \cx{sync\_timeout\_ms}.
+Un candado se concede en orden FIFO; si la concesión llega después de que el cliente se rindió, el nodo la devuelve de
+inmediato (\cx{LOCK\_RELEASE} sin respuesta). La barrera cuenta llegadas hasta \cx{participants}. Como MSI mantiene un
+único escritor por página, tomar el candado no requiere acciones de coherencia adicionales.
+
+\subsection{Interbloqueos}
+Se evitan por construcción: (i) el pager nunca espera la red, solo encola envíos (el hilo lector siempre drena su
+socket); (ii) ningún hilo de aplicación mantiene \cx{G.big} mientras espera una respuesta; (iii) los RPC se hacen
+fuera de \cx{G.big}; (iv) cada página admite una sola transacción en el hogar (las demás esperan en una cola FIFO);
+(v) las consultas de control usan un hilo por conexión.
+
+\section{Protocolo: mensajes nuevos}
+Cabecera de 32 B sin cambios. Todos los campos en orden de red.
+\begin{center}\tb{
+\begin{tabular}{@{}L{2.4cm}L{5.9cm}@{}}\toprule
+Mensaje & Contenido y respuesta\\\midrule
+\cx{ALLOC\_QUERY} & \cx{alloc\_reserve\_t} vacío $\to$ \cx{ALLOC\_REPLY} con tramo mayor, libres, libres al inicio y al final.\\
+\cx{ALLOC\_RESERVE} + \cx{F\_EXACT} & reserva exactamente el tramo \cx{start\_gpn}, \cx{npages}; error \cx{E\_NO\_RUN} si no está libre.\\
+\cx{ALLOC\_FREE} & \cx{start\_gpn}, \cx{first\_seq} $\to$ \cx{alloc\_info\_t} (id, total, páginas liberadas); \cx{E\_NOT\_ALLOC}, \cx{E\_BUSY}.\\
+\cx{ALLOC\_FIND} & etiqueta $\to$ \cx{gpn} (cabecera) y \cx{alloc\_info\_t}; \cx{E\_NOT\_ALLOC} si no la tiene.\\
+\cx{INVALIDATE} + \cx{F\_DISCARD} & descarta incluso copia M; con \cx{txn}=0 no hay ACK.\\
+\cx{PAGE\_WRITEBACK} & \cx{page\_data\_t} + página, de dueño a hogar $\to$ \cx{WRITEBACK\_ACK}.\\
+\cx{LOCK\_ACQUIRE} & \cx{sync\_msg\_t} $\to$ \cx{LOCK\_GRANT} (con \cx{F\_LAST}) cuando se concede; \cx{E\_NO\_MEM}, \cx{E\_BUSY}.\\
+\cx{LOCK\_RELEASE} & $\to$ \cx{LOCK\_GRANT} sin bandera (\cx{E\_NOT\_OWNER} si no es el titular).\\
+\cx{BARRIER\_ARRIVE} & contador de participantes $\to$ \cx{BARRIER\_RELEASE} al completarse; \cx{E\_INVAL} si difiere el contador; \cx{E\_NODE\_DOWN}.\\
+\cx{NODE\_DOWN} & evento interno (no viaja por la red) generado por membresía.\\\bottomrule
+\end{tabular}}\end{center}
+\textbf{Estructuras modificadas.} \cx{dir\_entry\_t}: 36 B (\cx{ack\_mask} de 32 bits reemplaza el contador de ACK, para saber
+\emph{de quién} se espera); \cx{alloc\_entry\_t}: 64 B (+total, +orden); \cx{alloc\_reserve\_t}: 56 B (+total);
+estado de directorio nuevo \cx{DIR\_LOST}.
+
+\section{API completa}
+Todas devuelven \cx{DSM\_OK}=0 o un código negativo; las que devuelven puntero ponen el error en \cx{dsm\_errno()}.
+\begin{center}\tb{
+\begin{tabular}{@{}L{3.0cm}L{5.3cm}@{}}\toprule
+Función & Uso y errores principales\\\midrule
+\cx{dsm\_init(conf,id,opts)} & inicia el nodo; \cx{id}=$-1$ deduce por IP. \cx{E\_CONFIG}, \cx{E\_INVAL}, \cx{E\_IO}.\\
+\cx{dsm\_finalize()} & devuelve páginas M ajenas y sale (\cx{GOODBYE}).\\
+\cx{dsm\_wait\_nodes(n,ms)} & espera $n$ pares ONLINE; \cx{E\_TIMEOUT}.\\
+\cx{dsm\_alloc(size,tag)} & local primero, luego otro nodo o repartida; \cx{NULL} y \cx{E\_NO\_MEM}, \cx{E\_INVAL}.\\
+\cx{dsm\_alloc\_ex(size,attr)} & \cx{place}: local, nodo fijo, más libre; \cx{E\_NODE\_DOWN}.\\
+\cx{dsm\_free(p)} & libera toda la asignación que empieza en \cx{p}; \cx{E\_NOT\_ALLOC}, \cx{E\_BUSY}.\\
+\cx{dsm\_find(tag,\&size)} & busca por etiqueta en todo el sistema.\\
+\cx{dsm\_read/write(d,s,n)} & copia protegida sin señales; devuelve \cx{E\_NOT\_ALLOC}, \cx{E\_LOST}, \cx{E\_NODE\_DOWN}, \cx{E\_TIMEOUT}.\\
+\cx{dsm\_lock/unlock(id)} & candado global no recursivo; \cx{E\_TIMEOUT}, \cx{E\_NODE\_DOWN}, \cx{E\_NOT\_OWNER}.\\
+\cx{dsm\_barrier(id,n)} & espera $n$ llegadas; \cx{E\_TIMEOUT}, \cx{E\_NODE\_DOWN}.\\
+\cx{dsm\_node\_info}, \cx{dsm\_get\_stats} & estado de nodos y contadores.\\\bottomrule
+\end{tabular}}\end{center}
+Los accesos por puntero directo a una página no asignada, perdida o de un nodo caído terminan el proceso con un mensaje claro
+(no hay forma portable de devolver un error desde SIGSEGV); \cx{dsm\_read/write} devuelven el error.
+
+\section{Aplicaciones de validación}
+\begin{center}\tb{
+\begin{tabular}{@{}L{1.5cm}L{6.8cm}@{}}\toprule
+App & Problema y uso del DSM\\\midrule
+\cx{mm} & $C=A\times B$ de $N\times N$ \cx{double}. $A$ en el nodo 0, $B$ en el 1, $C$ donde haya más espacio; cada nodo inicializa y calcula un bloque de filas y lee todo $B$ (páginas S). Verificación exacta con suma de $C$ calculada por fórmula y 64 productos punto.\\
+\cx{sortdsm} & Ordenamiento paralelo de $N$ enteros: cada trabajador ordena fragmentos y luego $\log_2 C$ pasadas de mezcla entre dos arreglos compartidos, con barreras. Verifica orden, suma y XOR.\\
+\cx{filestore} & Guarda un archivo (p.\,ej. un video) repartido por la DSM; otro nodo lo localiza con \cx{dsm\_find}, verifica CRC32 y lo reescribe a disco (\cx{cmp}).\\\bottomrule
+\end{tabular}}\end{center}
+\textbf{Resultados} (loopback, 2 vCPU; los tiempos \emph{no} muestran aceleración, porque todos los nodos comparten dos núcleos):
+\begin{center}\tb{
+\begin{tabular}{@{}L{3.7cm}L{4.6cm}@{}}\toprule
+Prueba & Resultado\\\midrule
+\cx{mm} 1024, 2 nodos $\times$ 2 hilos & 24 MiB; 0,70 s (3,05 GFLOP/s); exacto\\
+\cx{mm} 768, 4 nodos & 13,5 MiB; 0,39--0,43 s; exacto\\
+\cx{sortdsm} 8 M, 2$\times$2 & 2$\times$30,5 MiB; 1,85 s; 3\,908 págs. por nodo\\
+\cx{sortdsm} 14 M, 2$\times$2 & 2$\times$53 MiB; 4,6 s; correcto\\
+\cx{sortdsm} 6 M, 4 nodos & 2$\times$23 MiB; 2,9 s; correcto\\
+\cx{filestore} 100 MB, 2 nodos & guardar 1,2 s; lectura remota 4,5 s (21 MiB/s); \cx{cmp} idéntico\\\bottomrule
+\end{tabular}}\end{center}
+Latencia media de falla: 120--240 $\mu$s en loopback. La lectura secuencial remota está limitada por una falla por página;
+una lectura adelantada (varias páginas en vuelo) es la primera mejora pendiente.
+
+\section{Pruebas funcionales}
+\cx{sh test/run3.sh} deja la salida en \cx{docs/test3-output.txt}; \cx{run2.sh} (E2) se repite sin cambios.
+\begin{center}\tb{
+\begin{tabular}{@{}L{2.4cm}L{5.9cm}@{}}\toprule
+Prueba & Qué comprueba\\\midrule
+\cx{t\_e3} (6/6 corridas) & contador de 8\,000 lecturas-modificaciones-escrituras no atómicas con \cx{dsm\_lock}; barreras; \cx{dsm\_find}/\cx{free} y reasignación en cero; 3\,000 págs. repartidas (2\,047 + 953) leídas y escritas desde el otro nodo y liberadas; \cx{WRITEBACK} al salir.\\
+\cx{t\_fail} (\cx{kill -9}) & el nodo caído tenía una página M y el candado 6: la página queda \cx{E\_LOST}, la otra sigue leyéndose, el candado se libera y una barrera con el nodo caído falla.\\
+Apps & ver arriba; 2 y 4 nodos.\\\bottomrule
+\end{tabular}}\end{center}
+Defecto hallado: candados y barreras compartían el espacio de ids; ahora son independientes.
+
+\section{Limitaciones y plan hacia el demo}
+\begin{itemize}
+\item \textbf{Falta probar en computadoras físicas} del laboratorio (obligatorio para el demo); \cx{lab.conf} trae el
+rango 28200--28299 y valores de red real.
+\item Sin reemplazo de páginas ni replicación (extra de tolerancia): los datos de un nodo caído se marcan perdidos, no se
+recuperan; un nodo caído no reingresa con sus datos.
+\item Lectura adelantada en accesos secuenciales; medir \cx{min\_hold\_us} y \cx{txn\_timeout\_ms} en la red del laboratorio.
+\item Extra de ejecución distribuida de procesos: no implementado.
+\item Informe final: diagrama MSI, concurrencia señal/socket, manual de usuario y repositorio con commits.
+\end{itemize}
+
+\section{Ejecución}
+\begin{lstlisting}
+make && make test            # run2.sh + run3.sh
+./apps/mm lab.conf 0 1024 2   # y 1, 2, ... en las otras PC
+./tools/dsmctl -c lab.conf all stats
+http://127.0.0.1:28212/global # http_enable=1; 28200+3*8+nodo
+\end{lstlisting}
+
+\begin{thebibliography}{9}\footnotesize\setlength{\itemsep}{0pt}
+\bibitem{Li89} K. Li, P. Hudak. Memory coherence in shared virtual memory systems. \emph{ACM TOCS} 7(4):321--359, 1989. \href{https://doi.org/10.1145/75104.75105}{doi:10.1145/75104.75105}
+\bibitem{MAN} \emph{Linux man-pages}: memfd\_create(2), mprotect(2), sigaction(2), signal-safety(7), sem\_overview(7). \url{https://man7.org/linux/man-pages/}
+\end{thebibliography}
+\end{document}
