@@ -1,0 +1,307 @@
+\documentclass[9pt,twocolumn,a4paper]{extarticle}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\renewcommand{\figurename}{Figura}\renewcommand{\tablename}{Tabla}\renewcommand{\abstractname}{Resumen}\renewcommand{\refname}{Referencias}
+\usepackage[margin=1.5cm,columnsep=0.7cm,top=1.6cm,bottom=1.6cm]{geometry}
+\usepackage{microtype}
+\usepackage{booktabs,array}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage{titlesec}
+\usepackage{enumitem}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black,citecolor=blue!50!black]{hyperref}
+\usepackage{xcolor}
+\usepackage{caption}
+\captionsetup{font=footnotesize,labelfont=bf,skip=2pt}
+\setlist{nosep,leftmargin=1.1em,itemsep=0.5pt}
+\titleformat{\section}{\large\bfseries\sffamily}{\thesection.}{0.4em}{}
+\titleformat{\subsection}{\normalsize\bfseries\sffamily}{\thesubsection}{0.4em}{}
+\titlespacing*{\section}{0pt}{7pt}{3pt}
+\titlespacing*{\subsection}{0pt}{5pt}{2pt}
+\setlength{\parskip}{2pt}\setlength{\parindent}{0pt}
+\renewcommand{\arraystretch}{1.08}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\lstset{basicstyle=\ttfamily\scriptsize,breaklines=true,frame=single,framerule=0.3pt,xleftmargin=2pt,xrightmargin=2pt,
+  aboveskip=3pt,belowskip=3pt,columns=fullflexible,showstringspaces=false,language=C}
+\newcommand{\cx}[1]{\texttt{\small #1}}
+\newcommand{\tb}[1]{{\footnotesize #1}}
+\emergencystretch=2em\tolerance=1500
+
+\begin{document}
+\twocolumn[
+\begin{center}
+{\LARGE\bfseries\sffamily Sistema de Memoria Compartida Distribuida (DSM)\par}
+\vspace{2pt}{\large Informe técnico final\par}\vspace{3pt}
+IC-6600 Principios de Sistemas Operativos · ITCR · II-2026 · Prof. M.Sc. Esteban Arias-Méndez\\
+Allan David Bolaños Barrientos (carné 2024145458) · puertos asignados 28200--28299\\
+Fecha: 27 de noviembre de 2026\vspace{4pt}
+\end{center}
+\begin{abstract}
+\noindent\small Implementación en C sobre Linux de una memoria compartida distribuida de espacio de usuario: los procesos de
+varios computadores ven una ventana de direcciones común y la biblioteca mantiene la coherencia por páginas con el protocolo
+MSI, usando \cx{mmap}, \cx{mprotect}, \cx{SIGSEGV}, TCP, hilos POSIX y semáforos. Este informe describe los módulos, el
+protocolo, la concurrencia entre señales y sockets, el manejo de interbloqueos y de fallas, la API, las aplicaciones de
+validación, las pruebas y un manual de usuario. El código son unas 2\,300 líneas de C (1\,800 de biblioteca y herramientas).
+\end{abstract}\vspace{4pt}]
+
+\section{Visión general y decisiones de diseño}
+\textbf{Espacio global.} Una ventana de direcciones fija (\cx{gas\_base}=\cx{0x200000000000}), igual en todos los nodos y
+dividida en páginas de \cx{page\_size}. Cada nodo aporta un \emph{segmento} de $S$ páginas (\cx{node\_mem}/\cx{page\_size});
+la página global $g=(a-\cx{gas\_base})/P$ tiene como \emph{hogar} (home) al nodo $\lfloor g/S\rfloor$. Como la dirección es
+la misma en todos los nodos, los punteros se comparten tal cual entre procesos.
+
+\textbf{Doble mapeo.} Cada nodo crea un \cx{memfd} y lo proyecta dos veces: la \emph{vista de aplicación} (con \cx{mprotect}:
+\cx{PROT\_NONE} en I, lectura en S, lectura/escritura en M) y la \emph{vista de sistema}, siempre de lectura/escritura, que usa
+la biblioteca para instalar y leer datos sin disparar fallas.
+
+\textbf{Directorio con hogar fijo.} El hogar de cada página guarda su \emph{directorio} (dueño, conjunto de copias, estado,
+versión) y serializa las transacciones sobre ella. No hay administrador central: el reparto por segmentos elimina el cuello de
+botella y hace que el hogar se deduzca de la dirección, sin tabla replicada.
+
+\textbf{Un hilo por conexión y un único pager.} Los hilos lectores solo reciben y encolan mensajes; un único hilo
+\emph{pager} procesa la cola y toda la lógica de coherencia, asignación y sincronización. Eso hace innecesarios candados finos
+sobre el directorio y evita interbloqueos entre manejadores (sec.~\ref{sec:conc}).
+
+\section{Arquitectura y módulos}
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\tiny,box/.style 2 args={draw,rounded corners=1.5pt,align=center,inner sep=2pt,fill=#1,text width=#2,minimum height=0.45cm}]
+\node[box={blue!8}{7.9cm}] (app) at (0,0) {Aplicación: hilos de usuario, \cx{dsm\_alloc/free/find/lock/barrier}};
+\node[box={orange!15}{3.7cm}] (sig) at (-2.1,-0.9) {SIGSEGV $\to$ cola MPSC};
+\node[box={orange!20}{3.7cm}] (pg) at (2.1,-0.9) {\textbf{Pager único}: MSI, asignaciones, candados};
+\node[box={green!10}{1.7cm}] (nl) at (-3.1,-1.85) {Lector por conexión};
+\node[box={green!10}{1.7cm}] (cn) at (-1.05,-1.85) {Conector + Heartbeat};
+\node[box={green!10}{1.7cm}] (ct) at (1.05,-1.85) {Control y HTTP};
+\node[box={green!10}{1.7cm}] (fl) at (3.1,-1.85) {Cierre (\cx{WRITEBACK})};
+\node[box={gray!15}{7.9cm}] (mm) at (0,-2.75) {Ventana: vista app (\cx{mprotect}) $\Leftrightarrow$ vista sistema};
+\node[box={white}{7.9cm}] (net) at (0,-3.4) {TCP: datos por par + heartbeat + control};
+\draw[-{Stealth}] (app) -- (sig); \draw[-{Stealth}] (sig) -- (pg); \draw[-{Stealth}] (nl) -- (pg);
+\end{tikzpicture}
+\caption{Arquitectura de un nodo.}\label{fig:arq}
+\end{figure}
+\begin{center}\tb{
+\begin{tabular}{@{}L{1.6cm}L{6.7cm}@{}}\toprule
+Módulo & Responsabilidad\\\midrule
+\cx{config.c} & lectura de \cx{dsm.conf}, CRC32 de la configuración, puertos.\\
+\cx{network.c} & sockets de datos, hilos lectores, cola de entrada, RPC síncrono con semáforos, hilos \emph{listener} de datos y heartbeat.\\
+\cx{member.c} & membresía: HELLO, heartbeat, estados del nodo, detección de caída, evento \cx{NODE\_DOWN}.\\
+\cx{pager.c} & manejador de \cx{SIGSEGV}, tablas de páginas y directorio, protocolo MSI, vencimientos, escritura de regreso.\\
+\cx{dsm.c} & \cx{dsm\_init/finalize}, asignación (tramos, \cx{free}, \cx{find}), API de lectura/escritura.\\
+\cx{sync.c} & candados y barreras globales.\\
+\cx{ctl.c}, \cx{http.c} & consultas (texto) y página HTML; \cx{tools/dsmctl}.\\\bottomrule
+\end{tabular}}\end{center}
+\textbf{Hilos de un nodo:} aplicación (los del usuario); \emph{pager}; un lector por conexión TCP (datos entrantes y salientes);
+\emph{listener} de datos y de heartbeat (\cx{accept}); conector (reconexión); heartbeat; y un hilo por conexión de control/HTTP.
+
+\subsection{Estados de un nodo}
+OFFLINE $\to$ JOINING (llegó HELLO \emph{o} el canal de salida está listo) $\to$ ONLINE (ambos); ONLINE $\to$ SUSPECT al perder
+la conexión o dos latidos; SUSPECT $\to$ DOWN a los \cx{hb\_timeout\_ms}, o $\to$ ONLINE si vuelve el latido. HELLO lleva el
+CRC32 de la configuración y el tamaño de página; si difieren, el nodo remoto recibe \cx{M\_ERROR} y no llega a ONLINE.
+
+\section{Protocolo de coherencia MSI}
+\begin{figure}[t]
+\centering
+\resizebox{\columnwidth}{!}{\begin{tikzpicture}[font=\scriptsize,st/.style={circle,draw,minimum size=0.7cm,fill=blue!6},>=Stealth,every edge/.style={draw,->},lbl/.style={font=\tiny,align=center,fill=white,inner sep=1pt}]
+\node[st] (I) at (0,0) {I};\node[st] (S) at (3,0) {S};\node[st] (M) at (6,0) {M};
+\draw (I) edge[bend left=25] node[lbl,above]{lectura local\\\cx{PAGE\_REQUEST}(R)} (S);
+\draw (S) edge[bend left=25] node[lbl,below]{\cx{INVALIDATE}} (I);
+\draw (S) edge[bend left=25] node[lbl,above]{escritura local\\(invalida copias)} (M);
+\draw (M) edge[bend left=25] node[lbl,below]{\cx{FETCH}(R)} (S);
+\draw (I) edge[bend right=70] node[lbl,below]{escritura local: \cx{PAGE\_REQUEST}(W)} (M);
+\draw (M) edge[bend right=70] node[lbl,above]{\cx{FETCH}(W) / \cx{INVALIDATE}} (I);
+\end{tikzpicture}}
+\caption{Diagrama de estados MSI de una copia local. Los estados transitorios (IS\_P, IM\_P, SM\_P, MI\_P) cubren la espera de la respuesta.}\label{fig:msi}
+\end{figure}
+Estados locales: I (sin acceso), S (varias copias de lectura), M (copia única modificable) y los transitorios
+\cx{IS\_P}, \cx{IM\_P}, \cx{SM\_P}, \cx{MI\_P}. Estados del directorio en el hogar: \cx{FREE}, \cx{RESERVED} (asignada, sin
+datos), \cx{SHARED}, \cx{MODIFIED} y \cx{LOST}.
+
+\textbf{Falla de lectura (I$\to$S).} La señal envía al pager la dirección y el tipo; el pager manda \cx{PAGE\_REQUEST}(R) al
+hogar. Si la página está en SHARED o el hogar es el dueño, responde \cx{PAGE\_DATA}; si está en MODIFIED, el hogar pide
+\cx{FETCH} al dueño, que degrada a S y devuelve los datos; el hogar los reenvía y añade al solicitante al conjunto de copias.
+
+\textbf{Falla de escritura (I/S$\to$M).} El hogar envía \cx{INVALIDATE} a todas las copias, espera los \cx{INVALIDATE\_ACK}
+(máscara \cx{ack\_mask}) y entonces concede (\cx{PAGE\_DATA} o \cx{PAGE\_GRANT} si el solicitante ya tenía los datos). El dueño anterior en
+M entrega los datos con \cx{FETCH}(W) y pasa a I.
+
+\textbf{Una transacción por página.} El directorio tiene una bandera \cx{busy}; las peticiones que llegan mientras otra está
+en curso esperan en una cola FIFO (un \emph{pool} de entradas). Así dos escritores concurrentes se ordenan en el hogar.
+
+\textbf{Retención mínima.} Una página recién instalada no se cede antes de \cx{min\_hold\_us}, para que el hilo que la pidió
+complete al menos un acceso (evita el \emph{ping-pong} sin progreso). Ver resultados del contador en la sec.~\ref{sec:pruebas}.
+
+\textbf{Versión.} Cada página lleva un número de versión que crece con cada escritura concedida; los mensajes obsoletos
+(p.\,ej. un \cx{NACK} posterior a un \cx{WRITEBACK}) se descartan por versión.
+
+\section{Concurrencia: señales frente a sockets}\label{sec:conc}
+El manejador de \cx{SIGSEGV} corre en el hilo que falló y solo puede llamar funciones \emph{async-signal-safe}
+(\cx{signal-safety(7)}). Por eso hace solo lo mínimo: (1) lee la dirección de la falla y distingue lectura de escritura; (2) apunta
+la falla en una \emph{ranura} propia del hilo (arreglo de \cx{max\_app\_threads}); (3) la inserta en un anillo MPSC (varios
+productores, un consumidor) con operaciones atómicas; (4) hace \cx{sem\_post} sobre el semáforo del pager y
+(5) \cx{sem\_wait} sobre el semáforo de su ranura. No toma \cx{malloc}, \cx{printf} ni mutex alguno.
+
+El pager, ya en contexto normal, duerme en \cx{pager\_sem}; lo despiertan tanto las fallas (señales) como los mensajes que los
+hilos lectores dejan en la cola de entrada (protegida por un mutex solo en el tramo de encolar, más \cx{sem\_post}). Cuando la
+transacción termina, el pager aplica \cx{mprotect}, completa la ranura (\cx{sem\_post}) y el hilo reanuda la instrucción que falló.
+Si varios hilos fallan en la misma página se agrupan en una lista de espera de la página y se despiertan juntos.
+
+Las señales nunca esperan sockets ni mutex del pager; los sockets nunca ejecutan lógica de coherencia. El único punto de
+encuentro es el par (anillo, semáforo).
+
+\section{Interbloqueos, vencimientos y fallas}\label{sec:dead}
+\textbf{Prevención de interbloqueos.} (i) El pager nunca bloquea en la red: solo encola envíos, y los hilos lectores siempre drenan sus
+sockets, de modo que dos nodos que se envían grandes cargas a la vez no se trancan. (ii) Ningún hilo mantiene el mutex
+\cx{G.big} (tablas del pager) mientras espera una respuesta; los RPC se hacen fuera de él. (iii) Una transacción por página,
+con orden FIFO. (iv) Las consultas de control usan un hilo por conexión, de modo que dos nodos pueden consultarse entre sí.
+(v) Los candados globales son no recursivos y se conceden en orden de llegada; el administrador es siempre el nodo \cx{id mod N}.
+
+\textbf{Vencimientos.} Una falla de página sin respuesta vence a los \cx{txn\_timeout\_ms} (\cx{DSM\_E\_TIMEOUT}); los RPC usan el
+mismo límite y \cx{dsm\_lock/barrier} usan \cx{sync\_timeout\_ms}.
+
+\textbf{Caída de un nodo.} Al pasar a DOWN/OFFLINE la membresía encola \cx{NODE\_DOWN}; el pager (1) quita al nodo de los
+conjuntos de copias y de \cx{ack\_mask}; (2) marca \cx{LOST} las páginas que solo él tenía modificadas
+(\cx{DSM\_E\_LOST}); (3) si una página SHARED quedó sin copias, el hogar vuelve a ser dueño; (4) falla con \cx{E\_NODE\_DOWN} a quien
+esperaba páginas cuyo hogar cayó; (5) libera sus candados y las barreras con participantes caídos terminan con error.
+
+\textbf{Salida ordenada.} \cx{dsm\_finalize} devuelve las páginas M ajenas con \cx{PAGE\_WRITEBACK} y espera su ACK antes de
+anunciar \cx{GOODBYE}.
+
+\section{Uso de semáforos y mutex}
+\begin{center}\tb{
+\begin{tabular}{@{}L{2.6cm}L{5.7cm}@{}}\toprule
+Primitiva & Propósito\\\midrule
+\cx{pager\_sem} & despierta al pager (fallas y mensajes)\\
+\cx{slots[i].wake} & despierta al hilo de aplicación cuando se resuelve su falla\\
+\cx{rpcs[i].sem} & el hilo que hizo un RPC espera su respuesta (128 simultáneos)\\
+\cx{wb\_sem} & \cx{dsm\_finalize} espera los \cx{WRITEBACK\_ACK}\\
+\cx{G.big} (mutex) & tablas de páginas, directorio, esperas, asignaciones, candados\\
+\cx{peer\_mu} & tabla de miembros (estados, \cx{rsvd})\\
+\cx{tx\_mu[n]} & un solo escritor por socket de salida hacia el nodo $n$\\
+\cx{in\_mu}, \cx{rpc\_mu} & cola de entrada; tabla de RPC\\\bottomrule
+\end{tabular}}\end{center}
+
+\section{Estructuras de datos}
+\begin{center}\tb{
+\begin{tabular}{@{}L{2.2cm}L{6.1cm}@{}}\toprule
+Estructura & Contenido\\\midrule
+\cx{msg\_hdr\_t} (32 B) & magic, versión, tipo, origen, destino, longitud, \cx{txn\_id}, gpn, banderas, estado, CRC.\\
+\cx{local\_pte\_t} & estado local, banderas, esperas, versión (una por página).\\
+\cx{dir\_entry\_t} (36 B) & \cx{copyset}, versión, \cx{alloc\_id}, orden, \cx{ack\_mask}, cola de espera, txn actual, estado, dueño, \cx{busy}.\\
+\cx{alloc\_entry\_t} (64 B) & tramo de una asignación: id, proceso y nodo creador, etiqueta, inicio, páginas, total y orden de la primera.\\
+\cx{node\_info\_t} & estado, IP, puertos, fd de salida, incarnation, memoria libre, último latido.\\
+\cx{sync\_t} & candado/barrera: id, tipo, titular, contador, generación, cola de espera (128).\\\bottomrule
+\end{tabular}}\end{center}
+Las páginas se numeran de forma global; la tabla de páginas local tiene una entrada por página de la ventana y el directorio una por página del segmento propio.
+
+\section{Protocolo de red}
+Cabecera de 32 B, campos en orden de red, \cx{magic} y versión validados. Un canal TCP de datos por par (cada nodo abre el suyo
+de salida), otro puerto para heartbeat, otro para control y otro opcional para HTTP: \cx{port\_base + tipo*max\_nodes + nodo}.
+\begin{itemize}\footnotesize
+\item \textbf{Membresía:} \cx{HELLO}, \cx{HELLO\_ACK}, \cx{GOODBYE}, \cx{HEARTBEAT}.
+\item \textbf{Fallas de página:} \cx{PAGE\_REQUEST}, \cx{PAGE\_DATA}, \cx{PAGE\_GRANT}, \cx{PAGE\_NACK}.
+\item \textbf{Coherencia:} \cx{INVALIDATE}, \cx{INVALIDATE\_ACK}, \cx{FETCH}, \cx{FETCH\_DATA}.
+\item \textbf{Salida:} \cx{PAGE\_WRITEBACK}, \cx{WRITEBACK\_ACK}.
+\item \textbf{Asignación:} \cx{ALLOC\_RESERVE}, \cx{ALLOC\_REPLY}, \cx{ALLOC\_COMMIT}, \cx{ALLOC\_ABORT}, \cx{ALLOC\_QUERY}, \cx{ALLOC\_FREE}, \cx{ALLOC\_FIND}.
+\item \textbf{Sincronización:} \cx{LOCK\_ACQUIRE}, \cx{LOCK\_GRANT}, \cx{LOCK\_RELEASE}, \cx{BARRIER\_ARRIVE}, \cx{BARRIER\_RELEASE}.
+\item \textbf{Errores:} \cx{ERROR} (rechazo de HELLO por versión o configuración).
+\end{itemize}
+\textbf{Asignación en tres fases} (\cx{RESERVE}$\to$\cx{COMMIT}, o \cx{ABORT}): para una asignación mayor que un segmento se
+usa \cx{ALLOC\_QUERY} (tramo libre al inicio, al final y mayor) y se reservan, con dirección exacta, la cola libre de un nodo,
+los segmentos completos intermedios y la cabeza de otro; si algo falla se abortan los ya reservados.
+
+\section{API}
+Todas devuelven \cx{DSM\_OK}=0 o un error negativo; las que devuelven puntero usan \cx{dsm\_errno()}.
+\begin{center}\tb{
+\begin{tabular}{@{}L{3.0cm}L{5.3cm}@{}}\toprule
+Función & Descripción\\\midrule
+\cx{dsm\_init(conf,id,opts)} & inicia el nodo; \cx{id}=$-1$ deduce por IP\\
+\cx{dsm\_finalize()} & devuelve páginas y sale\\
+\cx{dsm\_wait\_nodes(n,ms)} & espera $n$ pares ONLINE\\
+\cx{dsm\_alloc(size,tag)}, \cx{dsm\_alloc\_ex} & asigna (local, nodo fijo, más libre o repartida)\\
+\cx{dsm\_free(p)} / \cx{dsm\_find(tag,\&size)} & libera / busca por etiqueta\\
+\cx{dsm\_read/write(d,s,n)} & copia protegida, devuelve error\\
+\cx{dsm\_lock/unlock(id)}, \cx{dsm\_barrier(id,n)} & sincronización global\\
+\cx{dsm\_node\_info}, \cx{dsm\_get\_stats} & estado y contadores\\\bottomrule
+\end{tabular}}\end{center}
+Códigos: \cx{E\_NO\_MEM}, \cx{E\_INVAL}, \cx{E\_NOT\_ALLOC}, \cx{E\_LOST}, \cx{E\_NODE\_DOWN}, \cx{E\_TIMEOUT}, \cx{E\_CONFIG}, \cx{E\_BUSY}, \cx{E\_NOT\_OWNER}.
+Un acceso directo por puntero a una página perdida o no asignada termina el proceso con un mensaje (no hay forma portable de devolver un error desde la señal); \cx{dsm\_read/write} devuelven el error.
+
+\section{Consultas y herramientas}
+\cx{dsmctl} consulta el puerto de control de un nodo (\cx{-n N}) o de todos (\cx{all}); comandos \cx{nodes}, \cx{stats}, \cx{pages [gpn [n]]}, \cx{allocs}, \cx{ping}:
+\begin{itemize}
+\item \cx{nodes}: estado, memoria y páginas libres de cada nodo;
+\item \cx{stats}: fallas L/E, páginas enviadas y recibidas, latencia media y máxima;
+\item \cx{pages}: \emph{tabla de páginas local y global}, con estado local, estado de directorio, dueño, conjunto de copias, versión, id de asignación y orden;
+\item \cx{allocs}: asignaciones por proceso (id, creador \cx{nodo:pid}, etiqueta, tramo, orden).
+\end{itemize}
+Con \cx{http\_enable=1} cada nodo sirve \cx{/}, \cx{/global} y \cx{/node/N} (HTML, se refresca cada 3 s) en el puerto \cx{port\_base+3*max\_nodes+nodo}.
+
+\section{Aplicaciones}
+\begin{center}\tb{
+\begin{tabular}{@{}L{1.5cm}L{6.8cm}@{}}\toprule
+App & Descripción\\\midrule
+\cx{mm} & multiplicación $N\times N$: $A$ en un nodo, $B$ en otro, $C$ donde haya espacio; cada nodo calcula un bloque de filas; verificación exacta por suma y productos punto.\\
+\cx{sortdsm} & mergesort paralelo de $N$ enteros con barreras entre pasadas; verifica orden, suma y XOR.\\
+\cx{filestore} & guarda un archivo grande (95 MiB) repartido entre nodos; otro nodo lo localiza con \cx{dsm\_find} y verifica CRC32.\\\bottomrule
+\end{tabular}}\end{center}
+\section{Pruebas y resultados}\label{sec:pruebas}
+\cx{make test} ejecuta \cx{test/run2.sh} y \cx{test/run3.sh}; ambas pasan, tres corridas seguidas. Mediciones en \emph{loopback} con 2 vCPU
+(\emph{no} muestran aceleración: todos los nodos comparten dos núcleos; faltan las mediciones en el laboratorio).
+\begin{center}\tb{
+\begin{tabular}{@{}L{3.5cm}L{4.8cm}@{}}\toprule
+Prueba & Resultado\\\midrule
+Contador, 2 nodos $\times$ 4 hilos $\times$ 10 M & 80\,000\,000 exacto; 1,1 s; $\sim$200 fallas\\
+Ping-pong 300 turnos & correcto\\
+Config. distinta (CRC32) & rechazo, no llega a ONLINE\\
+\cx{kill -9} de un nodo & detectado, página \cx{LOST}, locks liberados\\
+\cx{t\_e3} (locks, barrera, find/free) & 8\,000 exacto; 3\,000 págs. repartidas\\
+\cx{mm} 1024, 2$\times$2 & 0,70 s; verificación exacta\\
+\cx{sortdsm} 8 M, 2$\times$2 / 6 M, 4 nodos & 1,6 s / 2,6 s; correcto\\
+\cx{filestore} 100 MB & guardar 1,3 s; lectura remota 4,0 s; CRC y \cx{cmp} iguales\\\bottomrule
+\end{tabular}}\end{center}
+Latencia media de falla: 50--240 $\mu$s en loopback. \textbf{Defecto corregido en la fase final:} los hilos de red empezaban a recibir
+\cx{HELLO} antes de inicializar la tabla de miembros, que luego se borraba; el nodo quedaba en JOINING para siempre. Ahora la tabla se inicializa antes de abrir los sockets (40/40 arranques correctos).
+
+\section{Manual de usuario}
+\textbf{Compilar:} \cx{make} (gcc, pthreads; Linux x86-64). \textbf{Configurar:} copiar \cx{lab.conf} en todos los nodos,
+con las IP en la sección \cx{[nodes]} (mismo archivo en todos; la clave \cx{bind\_addr} y \cx{http\_bind} son locales).
+\begin{lstlisting}
+# En cada computador (id = posicion en [nodes])
+./apps/t_counter lab.conf 0 4 10000000    # y 1, 2...
+./apps/mm lab.conf 0 1024 2               # nodo 0
+./apps/mm lab.conf 1 1024 2               # nodo 1
+./tools/dsmctl -c lab.conf all stats
+./tools/dsmctl -c lab.conf -n 0 pages 0 16
+curl http://127.0.0.1:28224/global   # http_enable=1
+\end{lstlisting}
+\textbf{Usar la API:}
+\begin{lstlisting}
+dsm_init("lab.conf", -1, &o);
+dsm_wait_nodes(1, 10000);
+int *v = dsm_alloc(1<<20, "vec");     // NULL si falla
+v[0] = 42;  dsm_barrier(1, 2);
+dsm_lock(7); v[1]++; dsm_unlock(7);
+dsm_finalize();
+\end{lstlisting}
+Claves principales de \cx{dsm.conf}: \cx{page\_size}, \cx{node\_mem}, \cx{max\_nodes}, \cx{port\_base} (28200 en el laboratorio),
+\cx{hb\_interval\_ms}, \cx{hb\_timeout\_ms}, \cx{txn\_timeout\_ms}, \cx{sync\_timeout\_ms}, \cx{min\_hold\_us}, \cx{http\_enable}.
+Todas las claves y sus valores por omisión están comentadas en \cx{dsm.conf}.
+
+\section{Limitaciones y trabajo futuro}
+\begin{itemize}
+\item Sin reemplazo de páginas (\cx{cache\_pages} reservado): cada nodo puede retener copias de toda la ventana.
+\item Sin replicación: los datos que solo estaban en un nodo caído se pierden (\cx{LOST}); un nodo caído no reingresa con sus datos.
+\item No implementados los extras: ejecución distribuida de procesos y tolerancia a fallos con redundancia.
+\item La lectura secuencial remota está limitada por una falla por página (unos 20 MiB/s); una lectura adelantada sería la mejora principal.
+\item \cx{msg\_crc} reservado, no implementado; solo x86-64.
+\item Pendiente al cierre: pruebas en computadoras físicas del laboratorio.
+\end{itemize}
+
+\begin{thebibliography}{9}\footnotesize\setlength{\itemsep}{0pt}
+\bibitem{Li89} K. Li, P. Hudak. Memory coherence in shared virtual memory systems. \emph{ACM TOCS} 7(4):321--359, 1989.
+\bibitem{MAN} \emph{Linux man-pages}: memfd\_create(2), mprotect(2), sigaction(2), signal-safety(7), sem\_overview(7), tcp(7). \url{https://man7.org/linux/man-pages/}
+\bibitem{TAN} A. Tanenbaum, M. van Steen. \emph{Distributed Systems}, 3.ª ed., cap. 7 (consistencia y replicación).
+\end{thebibliography}
+\end{document}
