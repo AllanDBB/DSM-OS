@@ -1,0 +1,11 @@
+libdsm.a
+*.o
+tools/dsmctl
+apps/t_basic
+apps/t_counter
+apps/t_pingpong
+apps/t_e3
+apps/t_fail
+apps/mm
+apps/sortdsm
+apps/filestore
