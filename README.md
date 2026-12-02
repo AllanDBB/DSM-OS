@@ -3,6 +3,8 @@
 Versión final (informe en `docs/informe_final.pdf`). C11 sobre Linux x86-64; `mmap`, `mprotect`, SIGSEGV (`sigaction`), sockets TCP, pthreads,
 semáforos POSIX. Coherencia MSI con directorio en el nodo "hogar" de cada página.
 
+**Guía paso a paso para el laboratorio: [INSTALACION.md](INSTALACION.md) y el script `./lab.sh`.**
+
 ## Compilar y probar
     make              # libdsm.a, tools/dsmctl y todas las aplicaciones
     make test         # run2.sh (E2) + run3.sh (E3): 2 y 4 nodos en loopback, ≈4 min
