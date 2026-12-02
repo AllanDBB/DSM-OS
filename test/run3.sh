@@ -39,7 +39,7 @@ echo "== 4. Ordenamiento paralelo de 8 M enteros (sortdsm), 2 nodos x 2 hilos"
 sleep 1.5
 echo "--- dsmctl all allocs (durante la ejecución)"; ./tools/dsmctl -c $APPS2 all allocs 2>&1 | head -12
 echo "--- página HTML del nodo 0 (puerto 28212) y vista global"
-curl -s http://127.0.0.1:28212/global > /tmp/dsm3_http.html 2>/dev/null; sed 's/<[^>]*>//g' /tmp/dsm3_http.html | grep -m4 "Nodo . — \|Nodos"
+curl -s --noproxy '*' http://127.0.0.1:28212/global > /tmp/dsm3_http.html 2>/dev/null; sed 's/<[^>]*>//g' /tmp/dsm3_http.html | grep -m4 "Nodo . — \|Nodos"
 chk "HTML global muestra a los dos nodos" "Nodo 1 — estad" /tmp/dsm3_http.html
 wait $P0; wait $P1
 grep -h "PASS\|FAIL\|^nodo" /tmp/dsm3_s0.log /tmp/dsm3_s1.log; chk "datos ordenados y conservados" "^PASS sortdsm" /tmp/dsm3_s0.log
