@@ -49,5 +49,5 @@ ningún segmento basta la asignación se reparte entre nodos contiguos), `dsm_fr
 ## Limitaciones conocidas
 Sin reemplazo de páginas (`cache_pages` reservado); sin replicación (extra): los datos que solo existen en un nodo
 que cae se marcan perdidos (`DSM_E_LOST`); un nodo no puede reingresar con sus datos tras una caída (se reinicia el
-sistema); arquitecturas x86-64 y ARM64 (aarch64; esta última sin probar todavía). Las llamadas al sistema sobre memoria DSM inválida (`read(fd, p, n)`) devuelven `EFAULT`:
+sistema); arquitecturas x86-64 y ARM64 (aarch64; probado en una VM Linux en Apple Silicon). Las llamadas al sistema sobre memoria DSM inválida (`read(fd, p, n)`) devuelven `EFAULT`:
 use un búfer local con `dsm_read`/`dsm_write`. Mediciones hechas en loopback con 2 vCPU; las de red real se toman en el laboratorio.

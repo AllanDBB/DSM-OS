@@ -306,7 +306,7 @@ Todas las claves y sus valores por omisión están comentadas en \cx{dsm.conf}.
 \item Sin replicación: los datos que solo estaban en un nodo caído se pierden (\cx{LOST}); un nodo caído no reingresa con sus datos.
 \item No implementados los extras: ejecución distribuida de procesos y tolerancia a fallos con redundancia.
 \item La lectura secuencial remota está limitada por una falla por página (unos 20 MiB/s); una lectura adelantada sería la mejora principal.
-\item \cx{msg\_crc} no implementado; ARM64 sin probar.
+\item \cx{msg\_crc} no implementado; ARM64 probado en VM.
 \item Las llamadas al sistema que leen o escriben directamente en la DSM (\cx{read(fd, p, n)} con \cx{p} inválida) devuelven \cx{EFAULT} en vez de provocar una falla: use un búfer local con \cx{dsm\_read/dsm\_write}, como \cx{filestore}.
 \item Una aplicación que espera un valor que solo escribiría un nodo caído (p.\,ej. un turno) queda esperando: el DSM detecta la caída, pero la espera es de la aplicación.
 \item Pendiente al cierre: pruebas en computadoras físicas del laboratorio.
