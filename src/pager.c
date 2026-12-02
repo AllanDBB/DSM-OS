@@ -57,11 +57,32 @@ int do_fault(uint64_t gpn, int access) {
     return fs->status;
 }
 
+/* ¿La falla fue una escritura? Depende de la arquitectura; solo lee el contexto de la señal (seguro en señal). */
+#if defined(__x86_64__)
+static int fault_is_write(ucontext_t *uc) { return (uc->uc_mcontext.gregs[REG_ERR] >> 1) & 1; }   /* bit W del código de error */
+#elif defined(__aarch64__)
+/* El kernel deja un registro esr_context (magic 0x45535201) en __reserved; bit 6 del ESR (WnR) = escritura.
+ * Se define la estructura aquí para no mezclar <asm/sigcontext.h> con <signal.h>. */
+struct dsm_ctx_hdr { uint32_t magic, size; };
+static int fault_is_write(ucontext_t *uc) {
+    unsigned char *p = (unsigned char *)uc->uc_mcontext.__reserved, *end = p + sizeof uc->uc_mcontext.__reserved;
+    while (p + sizeof(struct dsm_ctx_hdr) <= end) {
+        struct dsm_ctx_hdr *h = (struct dsm_ctx_hdr *)p;
+        if (h->magic == 0 || h->size < sizeof *h) break;
+        if (h->magic == 0x45535201u) { uint64_t esr; memcpy(&esr, p + sizeof *h, sizeof esr); return (int)((esr >> 6) & 1); }
+        p += h->size;
+    }
+    return 1;   /* sin ESR: tratarla como escritura es correcto (una escritura también da permiso de lectura) */
+}
+#else
+#error "Arquitectura no soportada: se requiere x86-64 o aarch64 (ARM64)"
+#endif
+
 static void segv_handler(int sig, siginfo_t *si, void *ucv) {
     (void)sig; int saved = errno; uint64_t a = (uint64_t)si->si_addr;
     if (a < G.cfg.gas_base || a >= G.cfg.gas_base + G.gas_bytes) {            /* no es nuestra: comportamiento normal */
         struct sigaction d = {.sa_handler = SIG_DFL}; sigaction(SIGSEGV, &d, NULL); errno = saved; return; }
-    ucontext_t *uc = ucv; int w = (uc->uc_mcontext.gregs[REG_ERR] >> 1) & 1;
+    int w = fault_is_write((ucontext_t *)ucv);
     uint64_t gpn = (a - G.cfg.gas_base) / G.P; int acc = w ? DSM_WRITE : DSM_READ;
     int st = do_fault(gpn, acc);
     if (st != 0) {
