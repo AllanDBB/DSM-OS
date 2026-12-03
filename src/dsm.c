@@ -73,13 +73,13 @@ static int free_extent_locked(uint64_t gpn, uint32_t expect_seq, alloc_info_t *i
 }
 /* el proceso creador cayó sin despedirse: sus asignaciones alojadas aquí se liberan (si terminó con GOODBYE, quedan
  * hasta un dsm_free explícito: así un archivo guardado sobrevive al programa que lo guardó) */
-void alloc_drop_owner(int node) {
+void alloc_drop_owner(int node, int32_t pid) {            /* solo lo que creó ESE proceso (no lo guardado por otros) */
     uint32_t n = 0, pages = 0;
     for (uint32_t i = 0; i < G.cfg.max_allocs; i++) {
         alloc_entry_t *e = &G.allocs[i];
-        if (e->npages && e->owner_node == node) { uint32_t np = e->npages; if (!free_extent_locked(e->start_gpn, e->first_seq, NULL)) { n++; pages += np; } }
+        if (e->npages && e->owner_node == node && e->owner_pid == pid) { uint32_t np = e->npages; if (!free_extent_locked(e->start_gpn, e->first_seq, NULL)) { n++; pages += np; } }
     }
-    if (n) LOG(1, "liberados %u tramos (%u páginas) del proceso del nodo %d, que cayó sin despedirse", n, pages, node);
+    if (n) LOG(1, "liberados %u tramos (%u páginas) del proceso %d del nodo %d, que cayó sin despedirse", n, pages, pid, node);
 }
 int dsm_home_of(const void *p) {
     if (!G.inited) return -1;

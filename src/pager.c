@@ -361,7 +361,7 @@ static void handle_inner(msg_t *m) {
         }
         net_send(src, M_WRITEBACK_ACK, gpn, m->h.txn_id, 0, 0, NULL, 0); break; }
     case M_WRITEBACK_ACK: sem_post(&wb_sem); break;
-    case M_NODE_DOWN: node_down(src); if (m->h.status) alloc_drop_owner(src); break;
+    case M_NODE_DOWN: node_down(src); if (m->h.status) alloc_drop_owner(src, (int32_t)(uint32_t)m->h.gpn); break;
     case M_LOCK_ACQUIRE: case M_LOCK_RELEASE: case M_BARRIER_ARRIVE: sync_handle_msg(m); break;
     case M_LOCK_GRANT: if (!rpc_deliver(m)) { sync_late_grant(m); break; } return;
     case M_BARRIER_RELEASE: if (!rpc_deliver(m)) break; return;

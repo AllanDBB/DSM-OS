@@ -24,8 +24,9 @@ static void hello_fill(hello_t *h) {
 }
 
 /* crashed = 1: cayó sin despedirse (DOWN o reinició); 0: salió con GOODBYE */
-void member_notify_down(int node, int crashed) {
-    msg_t *m = calloc(1, sizeof *m); m->h.type = M_NODE_DOWN; m->h.src = node; m->h.dst = G.self; m->h.status = (int16_t)crashed; inbound_push(m);
+void member_notify_down(int node, int crashed) {          /* gpn lleva el pid del proceso que cayó: solo se libera lo suyo */
+    msg_t *m = calloc(1, sizeof *m); m->h.type = M_NODE_DOWN; m->h.src = node; m->h.dst = G.self; m->h.status = (int16_t)crashed;
+    m->h.gpn = (uint64_t)(uint32_t)G.peers[node].pid; inbound_push(m);
 }
 int peer_state(int n) { pthread_mutex_lock(&G.peer_mu); int s = G.peers[n].state; pthread_mutex_unlock(&G.peer_mu); return s; }
 

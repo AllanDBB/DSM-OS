@@ -86,7 +86,7 @@ int  alloc_handle_msg(msg_t *m);
 void pager_flush(void);                              /* devuelve al hogar las páginas M al terminar */
 bool node_alive(int n);
 void member_notify_down(int node, int crashed);
-void alloc_drop_owner(int node);            /* con G.big: libera las asignaciones de un proceso que cayó */
+void alloc_drop_owner(int node, int32_t pid);            /* con G.big: libera las asignaciones de un proceso que cayó */
 
 /* sync.c: candados y barreras (el administrador de cada objeto es id % n_nodes) */
 void sync_handle_msg(msg_t *m);
