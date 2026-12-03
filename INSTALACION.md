@@ -77,7 +77,7 @@ Ambas deben terminar con `PASS`. Si esto funciona, la red está bien.
 
 ### 5. Demo con las 6
 
-Arrancar el mismo comando en las 6 computadoras (hay **60 s** para arrancarlas todas):
+Arrancar el mismo comando en las 6 computadoras (hay **5 min** para arrancarlas todas):
 
 ```
 ./lab.sh mm            # multiplicación de matrices 1024x1024
@@ -112,7 +112,7 @@ Los demás lo marcan **DOWN** en unos 5 s (`./lab.sh nodos`) y la app termina co
 |---|---|---|
 | `no está en [nodes]` | la IP de esa computadora no está en `lab.conf` | revisar `hostname -I`; o forzar: `NODO=3 ./lab.sh mm` |
 | `no se conectaron todos los nodos` | alguna no arrancó a tiempo o no se ve en la red | arrancar las 6 en menos de 60 s; revisar firewall |
-| un nodo se queda en `JOINING` u `OFFLINE` | firewall o IP equivocada | `sudo ufw allow 28200:28231/tcp`; probar `ping <ip>` |
+| un nodo se queda en `JOINING` u `OFFLINE` | firewall o IP equivocada | `sudo ufw allow 28200:28239/tcp`; probar `ping <ip>` |
 | `se rechaza al nodo N ... crc` | `lab.conf` distinto en esa computadora | copiar de nuevo el mismo archivo (comparar huella) |
 | `no se puede escuchar ... Address already in use` | quedó un programa viejo corriendo | `pkill -f apps/` y volver a intentar |
 | `DSM: acceso a memoria compartida fallido` | un nodo se cayó a media ejecución | volver a correr en todas |
@@ -122,7 +122,7 @@ Los demás lo marcan **DOWN** en unos 5 s (`./lab.sh nodos`) y la app termina co
 
 ## Detalles útiles
 
-- Puertos usados: TCP 28200–28231 (rango asignado: 28200–28299).
+- Puertos usados: TCP 28200–28239 (rango asignado: 28200–28299).
 - `make test` corre todas las pruebas automáticas en una sola máquina (~5 min).
 - Programa propio con la API: `gcc -O2 -Iinclude mi_programa.c libdsm.a -lpthread -o mi_programa`.
 - Más detalle: `README.md` y `docs/informe_final.pdf`.

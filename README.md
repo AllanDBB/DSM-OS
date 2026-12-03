@@ -22,8 +22,8 @@ Antes del demo, en cada computadora del laboratorio:
 1. `make` y `make test` (verifica la máquina en loopback).
 2. `hostname -I` para anotar la IP; poner todas en `[nodes]` de `lab.conf` y copiar el **mismo** archivo a todas
    (si difiere, el nodo se rechaza por CRC32 y el log lo dice).
-3. Los puertos 28200–28231 (TCP) deben estar abiertos entre las máquinas (`sudo ufw status`; si está activo:
-   `sudo ufw allow 28200:28231/tcp`). Prueba rápida: `./apps/t_basic lab.conf 0` y `./apps/t_basic lab.conf 1`.
+3. Los puertos 28200–28239 (TCP) deben estar abiertos entre las máquinas (`sudo ufw status`; si está activo:
+   `sudo ufw allow 28200:28239/tcp`). Prueba rápida: `./apps/t_basic lab.conf 0` y `./apps/t_basic lab.conf 1`.
 4. `./tools/dsmctl -c lab.conf all nodes` debe mostrar todos los nodos ONLINE.
 5. `[nodes]` debe listar **exactamente** las computadoras que van a participar: `mm`, `sortdsm` y `filestore` esperan
    (hasta 60 s) a todos los nodos de la lista y usan barreras con ese número de participantes.

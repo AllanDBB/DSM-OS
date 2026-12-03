@@ -12,7 +12,7 @@
 static int me, nn;
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 #define CHECK(c, ...) do { if (!(c)) { fprintf(stderr, "FAIL nodo %d (línea %d): ", me, __LINE__); fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); exit(1); } } while (0)
-#define BAR(id) CHECK(dsm_barrier(id, nn) == 0, "barrera %d", id)
+#define BAR(id) do { int _e = dsm_barrier(id, nn); CHECK(_e == 0, "barrera %d: %s", id, dsm_strerror(_e)); } while (0)
 static uint32_t crc32u(uint32_t crc, const uint8_t *p, size_t n) {
     static uint32_t tab[256]; static int init;
     if (!init) { for (uint32_t i = 0; i < 256; i++) { uint32_t c = i; for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1; tab[i] = c; } init = 1; }
@@ -23,7 +23,7 @@ typedef struct { uint64_t magic, size; uint32_t crc, pad; } hdr_t;
 int main(int argc, char **argv) {
     if (argc < 4) { fprintf(stderr, "uso: filestore conf nodo entrada [salida]\n"); return 2; }
     me = atoi(argv[2]); dsm_options_t o = {.verbose = 1, .max_app_threads = 16};
-    CHECK(dsm_init(argv[1], me, &o) == 0, "dsm_init"); nn = dsm_node_count(); CHECK(dsm_wait_nodes(nn - 1, 60000) == 0, "no se conectaron todos");
+    CHECK(dsm_init(argv[1], me, &o) == 0, "dsm_init"); nn = dsm_node_count(); CHECK(dsm_wait_nodes(nn - 1, 300000) == 0, "no se conectaron todos");
     uint8_t *buf = malloc(BLK); int ok = 1; double t0 = now();
     if (me == 0) {
         FILE *f = fopen(argv[3], "rb"); CHECK(f, "no se puede abrir %s", argv[3]);

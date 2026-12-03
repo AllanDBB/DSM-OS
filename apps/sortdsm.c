@@ -13,7 +13,7 @@
 static int me, nn, T, W; static uint64_t N, C, CH; static uint32_t *X, *Y, *cur_src, *cur_dst;
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 #define CHECK(c, ...) do { if (!(c)) { fprintf(stderr, "FAIL nodo %d (línea %d): ", me, __LINE__); fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); exit(1); } } while (0)
-#define BAR(id) CHECK(dsm_barrier(id, nn) == 0, "barrera %d", id)
+#define BAR(id) do { int _e = dsm_barrier(id, nn); CHECK(_e == 0, "barrera %d: %s", id, dsm_strerror(_e)); } while (0)
 static inline uint32_t hash32(uint64_t i) { uint64_t z = i * 0x9E3779B97F4A7C15ull + 0x1234567ull; z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull; z = (z ^ (z >> 27)) * 0x94D049BB133111EBull; return (uint32_t)((z ^ (z >> 31)) >> 7); }
 static int cmp(const void *a, const void *b) { uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b; return x < y ? -1 : x > y; }
 static int phase, level;
@@ -38,7 +38,7 @@ int main(int argc, char **argv) {
     me = atoi(argv[2]); N = strtoull(argv[3], 0, 0); T = argc > 4 ? atoi(argv[4]) : 2; if (T < 1 || T > 64) T = 2;
     dsm_options_t o = {.verbose = 1, .max_app_threads = 128};
     CHECK(dsm_init(argv[1], me, &o) == 0, "dsm_init"); nn = dsm_node_count();
-    CHECK(dsm_wait_nodes(nn - 1, 60000) == 0, "no se conectaron todos los nodos");
+    CHECK(dsm_wait_nodes(nn - 1, 300000) == 0, "no se conectaron todos los nodos");
     W = nn * T; C = 1; while (C < (uint64_t)W) C <<= 1; if (C < 2) C = 2;
     CH = (N + C - 1) / C; N = CH * C;                                     /* N se redondea hacia arriba a múltiplo de C */
     size_t bytes = N * 4;

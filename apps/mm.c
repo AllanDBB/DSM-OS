@@ -14,7 +14,7 @@
 static int me, nn, T; static long N; static double *A, *B, *C; static long lo, hi;
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 #define CHECK(c, ...) do { if (!(c)) { fprintf(stderr, "FAIL nodo %d (línea %d): ", me, __LINE__); fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); exit(1); } } while (0)
-#define BAR(id) CHECK(dsm_barrier(id, nn) == 0, "barrera %d", id)
+#define BAR(id) do { int _e = dsm_barrier(id, nn); CHECK(_e == 0, "barrera %d: %s", id, dsm_strerror(_e)); } while (0)
 static inline double va(long i, long j) { return (double)((i * 3 + j) % 10); }
 static inline double vb(long i, long j) { return (double)((i + j * 7) % 10); }
 typedef struct { long a, b; } range_t;
@@ -38,7 +38,7 @@ int main(int argc, char **argv) {
     me = atoi(argv[2]); N = atol(argv[3]); T = argc > 4 ? atoi(argv[4]) : 2; if (T < 1 || T > 64) T = 2;
     dsm_options_t o = {.verbose = 1, .max_app_threads = 128};
     CHECK(dsm_init(argv[1], me, &o) == 0, "dsm_init"); nn = dsm_node_count();
-    CHECK(dsm_wait_nodes(nn - 1, 60000) == 0, "no se conectaron todos los nodos");
+    CHECK(dsm_wait_nodes(nn - 1, 300000) == 0, "no se conectaron todos los nodos");
     size_t bytes = (size_t)N * N * sizeof(double);
     if (me == 0) {
         A = dsm_alloc_ex(bytes, &(dsm_alloc_attr_t){DSM_PLACE_NODE, 0, "A"});

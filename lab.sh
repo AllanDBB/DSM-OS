@@ -12,6 +12,11 @@
 #   ./lab.sh ctl stats|pages|allocs   consultas de todos los nodos
 #   ./lab.sh web                 dirección de la página HTML de esta computadora
 #
+#   EJECUCIÓN DISTRIBUIDA (lanzar desde una sola computadora):
+#   ./lab.sh nodo                en CADA computadora, una vez: queda esperando órdenes (Ctrl+C para salir)
+#   ./lab.sh todos mm [N] [h]    desde CUALQUIER computadora (en otra terminal): arranca la app en todas a la vez
+#   ./lab.sh todos sort [N] [h]  /  ./lab.sh todos archivo video.mp4  /  ./lab.sh todos basic
+#
 # Otro archivo de configuración: CONF=otro.conf ./lab.sh ...      Forzar el número de nodo: NODO=3 ./lab.sh mm
 set -u
 cd "$(dirname "$0")" || exit 1
@@ -40,7 +45,7 @@ EOF
 
 PORT_BASE=$(key port_base); MAX_NODES=$(key max_nodes)
 PORT_BASE=${PORT_BASE:-28200}; MAX_NODES=${MAX_NODES:-8}
-PORT_END=$((PORT_BASE + 4 * MAX_NODES - 1))
+PORT_END=$((PORT_BASE + 5 * MAX_NODES - 1))      # datos, heartbeat, control, http y lanzador
 
 cmd=${1:-ayuda}; [ $# -gt 0 ] && shift
 case "$cmd" in
@@ -56,7 +61,7 @@ preparar)
     echo "   $(gcc --version | head -1)"
     echo "== 3. Compilación"
     make -s >/tmp/dsm_make.log 2>&1 || { cat /tmp/dsm_make.log; die "falló la compilación"; }
-    [ -x apps/mm ] && [ -x tools/dsmctl ] || die "no se generaron los programas"
+    [ -x apps/mm ] && [ -x tools/dsmctl ] && [ -x tools/dsmlaunch ] || die "no se generaron los programas"
     echo "   OK (libdsm.a, tools/dsmctl, apps/)"
     echo "== 4. Red"
     echo "   IP de esta computadora: $(myips | grep -v '^127\.' | tr '\n' ' ')"
@@ -92,10 +97,13 @@ archivo) id=$(node_id) || exit 1
         exec ./apps/filestore "$CONF" 0 "$1"
     else exec ./apps/filestore "$CONF" "$id" - "${1:-copia_nodo$id.bin}"; fi ;;
 nodos) exec ./tools/dsmctl -c "$CONF" all nodes ;;
+nodo) id=$(node_id) || exit 1; exec ./tools/dsmlaunch -c "$CONF" -n "$id" serve ;;
+todos) [ $# -ge 1 ] || die "uso: ./lab.sh todos mm|sort|archivo|basic [argumentos]"
+    exec ./tools/dsmlaunch -c "$CONF" all "$@" ;;
 ctl) exec ./tools/dsmctl -c "$CONF" all "$@" ;;
 web) id=$(node_id) || exit 1
     echo "Esta computadora:   http://127.0.0.1:$((PORT_BASE + 3 * MAX_NODES + id))/"
     echo "Todo el sistema:    http://127.0.0.1:$((PORT_BASE + 3 * MAX_NODES + id))/global"
     echo "(se abre en el navegador de ESTA computadora; requiere http_enable = 1 y un programa corriendo)" ;;
-*) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' ;;
+*) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

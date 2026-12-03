@@ -72,7 +72,26 @@ cd ~/dsm
 
 
 ---------------------------------------------------------------------
- PASO 5. Demo (en TODAS, arrancarlas en menos de 60 segundos)
+ PASO 5. Demo LANZANDO DESDE UNA SOLA COMPUTADORA (recomendado)
+---------------------------------------------------------------------
+
+En CADA computadora (una vez; dejar esa terminal abierta):
+
+./lab.sh nodo
+
+Luego, en UNA computadora, en OTRA terminal (Ctrl+Shift+T):
+
+./lab.sh todos mm
+./lab.sh todos sort 5000000
+./lab.sh todos archivo video.mp4     <- el video debe estar en ~/.../dsm del NODO 0
+
+Se ve la salida de las 6 con [nodo N] y al final OK/FALLÓ por nodo.
+Ctrl+C en esa terminal detiene la app en todas.
+Si dice "nodo N NO responde": en esa computadora falta "./lab.sh nodo".
+
+
+---------------------------------------------------------------------
+ PASO 5b. Demo a mano (alternativa: el mismo comando en las 6)
 ---------------------------------------------------------------------
 
 Multiplicacion de matrices:
@@ -113,11 +132,11 @@ Demo de caida: mientras corre "./lab.sh sort", cerrar una terminal
       O forzar el numero a mano:   NODO=3 ./lab.sh mm
 
 "no se conectaron todos los nodos"
-   -> alguna no arranco a tiempo o no se ve. Arrancar todas en < 60 s.
+   -> alguna no arranco a tiempo o no se ve. Arrancar todas en < 5 min.
       Probar la red:   ping 10.0.0.22
 
 Un nodo se queda en JOINING u OFFLINE
-   -> firewall:   sudo ufw allow 28200:28231/tcp
+   -> firewall:   sudo ufw allow 28200:28239/tcp
 
 "se rechaza al nodo ... crc"
    -> lab.conf distinto en esa computadora. Copiarlo otra vez (PASO 2).
@@ -141,5 +160,5 @@ Para volver a empezar en una computadora:
 Todas las pruebas automaticas en una sola computadora (~5 min):
    make test
 
-Puertos usados: TCP 28200-28231 (rango asignado 28200-28299).
+Puertos usados: TCP 28200-28239 (rango asignado 28200-28299).
 Mas detalle: INSTALACION.md, README.md y docs/informe_final.pdf
