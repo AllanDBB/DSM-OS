@@ -9,3 +9,6 @@ apps/t_fail
 apps/mm
 apps/sortdsm
 apps/filestore
+apps/memnode
+apps/t_review
+tools/dsmlaunch
