@@ -43,8 +43,8 @@ static void mon_start(const char *conf, int me, int threads) {
         if (mon_nn - A > 0) fprintf(stderr, "Monitor: AVISO: ningún nodo de memoria en línea; se usa la memoria de este nodo (encienda los demás con ./lab.sh memoria)\n");
         mon_mem[mon_nmem++] = me;
     }
-    fprintf(stderr, "Monitor: %d nodo(s) de memoria en línea:", mon_nmem);
-    for (int k = 0; k < mon_nmem; k++) fprintf(stderr, " %d", mon_mem[k]);
+    if (mon_local_only()) fprintf(stderr, "Monitor: 0 nodos de memoria en línea: los datos van en la memoria de este nodo (%d)", me);
+    else { fprintf(stderr, "Monitor: %d nodo(s) de memoria en línea:", mon_nmem); for (int k = 0; k < mon_nmem; k++) fprintf(stderr, " %d", mon_mem[k]); }
     for (int i = 0; i < A; i++) if (i != me && mon_online(i)) fprintf(stderr, "  (otra aplicación corre en el nodo %d)", i);
     fprintf(stderr, "\n");
 }
