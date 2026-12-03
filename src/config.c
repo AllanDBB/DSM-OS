@@ -25,7 +25,7 @@ int cfg_load(const char *path, dsm_config_t *c, uint32_t *crc, char *err, size_t
     c->page_size = 4096; c->max_nodes = 16; c->cache_pages = 8192; c->gas_base = 0x200000000000ULL;
     c->port_base = 52000; c->hb_interval_ms = 1000; c->hb_timeout_ms = 3500; c->connect_timeout_ms = 1000;
     c->rejoin_retry_ms = 500; c->txn_timeout_ms = 3000; c->alloc_reserve_timeout_ms = 5000; c->min_hold_us = 200;
-    c->sync_timeout_ms = 120000; c->max_msg = 65536; c->tx_queue_max = 1024; c->max_app_threads = 64; c->max_allocs = 1024; c->max_retries = 3;
+    c->sync_timeout_ms = 120000; c->max_msg = 65536; c->tx_queue_max = 1024; c->max_app_threads = 64; c->app_nodes = 1; c->max_allocs = 1024; c->max_retries = 3;
     c->repl_factor = 1; strcpy(c->bind_addr, "0.0.0.0"); strcpy(c->http_bind, "127.0.0.1");
     uint64_t node_mem = 64ULL << 20; int in_nodes = 0; char line[256]; int ln = 0;
     char canon[4096]; size_t cl = 0; uint8_t seen[DSM_MAX_NODES] = {0};                   /* texto canónico para el CRC */
@@ -64,6 +64,7 @@ int cfg_load(const char *path, dsm_config_t *c, uint32_t *crc, char *err, size_t
         else if (!strcmp(k, "sync_timeout_ms")) c->sync_timeout_ms = atoi(v);
         else if (!strcmp(k, "max_allocs")) c->max_allocs = atoi(v);
         else if (!strcmp(k, "max_app_threads")) c->max_app_threads = atoi(v);
+        else if (!strcmp(k, "app_nodes")) c->app_nodes = atoi(v);
         else if (!strcmp(k, "max_retries")) c->max_retries = atoi(v);
         else if (!strcmp(k, "msg_crc")) c->msg_crc = atoi(v);
         else if (!strcmp(k, "http_enable")) c->http_enable = atoi(v);
@@ -87,6 +88,7 @@ int cfg_load(const char *path, dsm_config_t *c, uint32_t *crc, char *err, size_t
     if (cl >= sizeof canon) cl = sizeof canon - 1;
     if (c->gas_base % c->page_size) { snprintf(err, errn, "gas_base no alineada a página"); return -1; }
     if ((uint32_t)c->port_base + 4u * c->max_nodes > 65535) { snprintf(err, errn, "port_base + 4*max_nodes excede 65535"); return -1; }
+    if (c->app_nodes < 1 || c->app_nodes > c->n_nodes) { snprintf(err, errn, "app_nodes debe estar entre 1 y el número de nodos"); return -1; }
     if (c->max_app_threads < 1 || c->max_app_threads > 1024) { snprintf(err, errn, "max_app_threads fuera de rango"); return -1; }
     *crc = crc32_buf(0, canon, cl);
     return 0;

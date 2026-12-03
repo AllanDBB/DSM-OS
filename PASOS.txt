@@ -4,11 +4,12 @@
 =====================================================================
 
 COMO FUNCIONA
-  - El NODO 0 es el MONITOR: ahi se corren las aplicaciones (con hilos)
-    y se ve el panel con toda la informacion de los nodos.
-  - Los NODOS 1, 2, 3... (todas menos la 0) son NODOS DE MEMORIA: solo aportan su memoria.
-    Se encienden UNA vez con "./lab.sh memoria" y quedan encendidos.
-    No hay que escribir nada mas en ellos.
+  - Una computadora es el MONITOR: ahi se corren las aplicaciones (con
+    hilos) y el panel. En lab.conf ocupa los numeros 0 y 1 (misma IP),
+    asi pueden correr DOS aplicaciones a la vez en terminales distintas.
+  - Las demas son NODOS DE MEMORIA (numeros 2, 3, 4...): solo aportan
+    su memoria. Se encienden UNA vez con "./lab.sh memoria" y quedan
+    encendidas. No hay que escribir nada mas en ellas.
 
 En la USB deben ir: dsm-final.tar.gz y este PASOS.txt
 
@@ -24,8 +25,6 @@ cd ~/dsm
 hostname -I
 
 -> Anotar la IP que sale (la primera, p. ej. 10.0.0.21).
-   Si "cp" falla, abrir la USB en el explorador de archivos y copiar
-   dsm-final.tar.gz a la carpeta personal a mano.
 
 
 ---------------------------------------------------------------------
@@ -35,27 +34,23 @@ hostname -I
 cd ~/dsm
 nano lab.conf
 
--> Bajar hasta [nodes] y poner las IP reales. La 0 es el MONITOR:
+-> Bajar hasta [nodes] y poner las IP reales:
 
-   0 = 10.0.0.21      <- monitor (la computadora donde va a presentar)
-   1 = 10.0.0.22
-   2 = 10.0.0.23
-   3 = 10.0.0.24
-   4 = 10.0.0.25
-   5 = 10.0.0.26
+   0 = 10.0.0.21      <- MONITOR
+   1 = 10.0.0.21      <- MONITOR otra vez (la MISMA IP que el 0)
+   2 = 10.0.0.22      <- nodos de memoria, una linea por computadora
+   3 = 10.0.0.23
+   4 = 10.0.0.24
    ...
-   19 = 10.0.0.40
+   20 = 10.0.0.40
 
-   Solo las que van a participar (una linea por computadora, hasta 20: 0 a 19, sin saltarse numeros).
+   Hasta 22 nodos de memoria (2 a 23), sin saltarse numeros.
    Guardar: Ctrl+O, Enter. Salir: Ctrl+X.
 
--> Copiar ESE lab.conf a la USB:
+-> Copiar ESE lab.conf a la USB y de ahi a las demas:
 
-cp ~/dsm/lab.conf /media/$USER/*/
-
--> En las OTRAS computadoras, traerlo de la USB:
-
-cp /media/$USER/*/lab.conf ~/dsm/
+cp ~/dsm/lab.conf /media/$USER/*/          <- en esta
+cp /media/$USER/*/lab.conf ~/dsm/          <- en cada una de las otras
 
 
 ---------------------------------------------------------------------
@@ -65,52 +60,57 @@ cp /media/$USER/*/lab.conf ~/dsm/
 cd ~/dsm
 ./lab.sh preparar
 
--> Debe decir "NODO 0: el MONITOR" o "NODO n: nodo de MEMORIA".
--> Revisar que la "Huella de lab.conf" sea IGUAL en todas.
-   Si una es distinta, repetir la copia del PASO 2 en esa.
+-> Debe decir "el MONITOR" o "nodo de MEMORIA".
+-> La "Huella de lab.conf" debe ser IGUAL en todas.
 -> Si pide contrasena es para abrir el firewall o instalar gcc.
 
 
 ---------------------------------------------------------------------
- PASO 4. Encender los nodos de memoria (en los NODOS 1, 2, 3... (todas menos la 0))
+ PASO 4. Encender los nodos de memoria (todas menos el monitor)
 ---------------------------------------------------------------------
 
 ./lab.sh memoria
 
--> Dice "Nodo de memoria N listo" y cada 5 s muestra su estado
-   (nodos en linea, memoria usada, paginas servidas).
--> Dejar esa terminal abierta. Ya no se toca esa computadora.
-   (Ctrl+C la apaga.)
+-> Dice "Nodo de memoria N listo" y cada 5 s muestra su estado.
+   Dejar esa terminal abierta. Ya no se toca. (Ctrl+C lo apaga.)
 
 
 ---------------------------------------------------------------------
- PASO 5. En el MONITOR (NODO 0): panel y aplicaciones
+ PASO 5. En el MONITOR: panel y aplicaciones
 ---------------------------------------------------------------------
 
-Terminal 1 - panel en vivo (toda la info de los nodos):
+Terminal 1 - panel en vivo con toda la info de los nodos:
 
 ./lab.sh panel
 
-  Muestra cada nodo: programa, CONEX (19/19 = ve a todos, con 20 PCs), memoria
-  usada de su segmento, fallas, paginas enviadas/recibidas, latencia,
-  y abajo TODO lo guardado en la DSM (etiqueta, nodo hogar, tamano).
+Terminal 2 (Ctrl+Shift+T) y Terminal 3 - aplicaciones.
+Se pueden correr DOS a la vez (una en cada terminal).
 
-Terminal 2 (Ctrl+Shift+T) - aplicaciones:
+MATRICES (muestra A, B y el resultado C; las guarda en salida_mm/):
+./lab.sh mm                      <- 1024x1024, 4 hilos
+./lab.sh mm 2000 8               <- 2000x2000, 8 hilos
 
-./lab.sh mm                      <- matrices 1024x1024, 4 hilos
-./lab.sh sort                    <- 20 millones de enteros, 4 hilos
-./lab.sh sort 50000000 4         <- 50 millones
+ORDENAMIENTO (muestra la entrada y la salida ordenada):
+./lab.sh sort                    <- 20 millones de numeros, 4 hilos
+./lab.sh datos                   <- crea numeros.txt con DATOS REALES:
+                                    el tamano de cada archivo del disco
+./lab.sh sort numeros.txt        <- los ordena; resultado en ordenado.txt
+less ordenado.txt                <- ver la salida (q para salir)
 
-./lab.sh guardar video.mp4       <- archivo grande a la memoria de los nodos
-./lab.sh leer video.mp4 copia.mp4    <- lo trae por la red y verifica CRC32
-./lab.sh borrar video.mp4        <- libera la memoria
+ARCHIVO GRANDE / VIDEO (muestra tipo, bytes, en que nodo quedo cada bloque):
+./lab.sh guardar video.mp4
+./lab.sh leer video.mp4 copia.mp4
+xdg-open copia.mp4               <- se reproduce: llego bien por la red
+./lab.sh borrar video.mp4
 
-  Cada app imprime en que nodo quedo cada dato ("mm.A en el nodo 1")
-  y termina con PASS. El video sigue guardado aunque el programa
-  termine: se puede leer despues (se ve en el panel).
+  Todas terminan con PASS. El video sigue guardado aunque el programa
+  termine: se puede leer despues (aparece en el panel).
+  Si falta algun nodo de memoria, la app espera 10 s, avisa y sigue.
 
-Si falta algun nodo de memoria, el monitor espera 10 s, avisa
-"el nodo N no esta en linea" y sigue con los que hay.
+DEMO DE DOS APPS A LA VEZ:
+  Terminal 2:  ./lab.sh sort 50000000 4
+  Terminal 3:  ./lab.sh mm 1500 4
+  En el panel se ven los nodos 0 y 1 del monitor corriendo cada una.
 
 
 ---------------------------------------------------------------------
@@ -118,39 +118,32 @@ Si falta algun nodo de memoria, el monitor espera 10 s, avisa
 ---------------------------------------------------------------------
 
 ./lab.sh nodos          <- estado de los nodos visto por cada uno
-./lab.sh ctl stats      <- estadisticas detalladas de cada nodo
+./lab.sh ctl stats      <- estadisticas de cada nodo
 ./lab.sh ctl pages      <- tabla de paginas de cada nodo
-./lab.sh ctl allocs     <- asignaciones (que proceso tiene que memoria)
-./lab.sh web            <- direcciones de las paginas web de cada nodo
-                           (abrirlas en el navegador del monitor;
-                            /global = todo el sistema)
+./lab.sh ctl allocs     <- que proceso tiene que memoria
+./lab.sh web            <- paginas web de cada nodo (/global = todo)
 
 Demo de caida:
-  - Ctrl+C a la app en el monitor a mitad: los nodos de memoria lo
-    detectan, liberan lo que ese proceso tenia y quedan listos.
-    La siguiente app funciona normal.
-  - Ctrl+C a un nodo de memoria: el panel lo marca "no responde" y
-    la siguiente app sigue con los demas.
+  - Ctrl+C a una app a mitad: los nodos de memoria liberan lo suyo;
+    la siguiente app funciona normal.
+  - Ctrl+C a un nodo de memoria: el panel lo marca y la siguiente app
+    sigue con los demas.
 
 
 ---------------------------------------------------------------------
- PRUEBA CON 3 COMPUTADORAS (lab3.conf)   /   CON 2 (lab2.conf)
+ PRUEBA CON 3 COMPUTADORAS (lab3.conf)  /  CON 2 (lab2.conf)
 ---------------------------------------------------------------------
 
-En lab3.conf poner las IP de las 3 maquinas:
-   0 = monitor     1 y 2 = nodos de memoria
-(nano lab3.conf; el MISMO archivo en las 3)
+nano lab3.conf     -> 0 y 1 = IP del monitor; 2 y 3 = IPs de las otras dos
+                      (el MISMO archivo en las 3)
 
 CONF=lab3.conf ./lab.sh preparar      <- en las 3
-CONF=lab3.conf ./lab.sh memoria       <- en la 1 y en la 2 (quedan encendidas)
-CONF=lab3.conf ./lab.sh panel         <- en la 0, terminal 1
-CONF=lab3.conf ./lab.sh mm            <- en la 0, terminal 2
-CONF=lab3.conf ./lab.sh sort
-CONF=lab3.conf ./lab.sh guardar video.mp4
-CONF=lab3.conf ./lab.sh leer video.mp4 copia.mp4
-CONF=lab3.conf ./lab.sh borrar video.mp4
+CONF=lab3.conf ./lab.sh memoria       <- en las 2 de memoria
+CONF=lab3.conf ./lab.sh panel         <- en el monitor, terminal 1
+CONF=lab3.conf ./lab.sh mm            <- en el monitor, terminal 2
+CONF=lab3.conf ./lab.sh sort          <- (o en la terminal 3, a la vez)
 
-Con 2 computadoras es igual pero con lab2.conf (0 = monitor, 1 = memoria).
+Con 2 computadoras: lab2.conf (0 y 1 = monitor, 2 = memoria).
 
 
 ---------------------------------------------------------------------
@@ -158,36 +151,27 @@ Con 2 computadoras es igual pero con lab2.conf (0 = monitor, 1 = memoria).
 ---------------------------------------------------------------------
 
 "no esta en [nodes]"
-   -> la IP de esa computadora no esta en lab.conf. Revisar hostname -I.
-      O forzar el numero a mano:   NODO=3 ./lab.sh memoria
+   -> la IP no esta en lab.conf. Revisar hostname -I.
+      O forzar el numero:   NODO=3 ./lab.sh memoria
 
 "las aplicaciones se corren solo en el MONITOR"
-   -> esa computadora no es el nodo 0. Ahi va "./lab.sh memoria".
+   -> esa computadora es de memoria: ahi va "./lab.sh memoria".
+
+"ya corren 2 aplicaciones en el monitor"
+   -> esperar a que termine una.
 
 "ningun nodo de memoria en linea"
-   -> no se corrio "./lab.sh memoria" en los demas, o no se ven.
-      Probar la red:   ping 10.0.0.22
+   -> no se corrio "./lab.sh memoria" o no se ven:  ping 10.0.0.22
 
-En el panel un nodo sale "no responde" o CONEX incompleto
+En el panel un nodo sale "no responde"
    -> firewall:   sudo ufw allow 28200:28299/tcp
 
 "se rechaza al nodo ... crc"
-   -> lab.conf distinto en esa computadora. Copiarlo otra vez (PASO 2).
+   -> lab.conf distinto en esa computadora. Copiarlo otra vez.
 
 "Address already in use"
-   -> quedo un programa viejo corriendo:   pkill -f apps/
-      y volver a intentar.
-
-No hay gcc y no hay contrasena de administrador
-   -> compilar en otra Linux igual y copiar la carpeta dsm completa.
+   -> quedo un programa viejo:   pkill -f apps/
 
 
----------------------------------------------------------------------
- EXTRA
----------------------------------------------------------------------
-
-Todas las pruebas automaticas en una sola computadora (~5 min):
-   make test
-
-Puertos usados: TCP 28200-28299 (rango asignado 28200-28299).
-Mas detalle: INSTALACION.md, README.md y docs/informe_final.pdf
+Todas las pruebas automaticas en una computadora (~5 min):  make test
+Puertos: TCP 28200-28295 (rango asignado 28200-28299).

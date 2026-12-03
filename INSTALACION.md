@@ -79,11 +79,13 @@ Terminal 1, panel en vivo con toda la información de los nodos:
 ./lab.sh panel
 ```
 
-Terminal 2, las aplicaciones (todas corren solo aquí, con hilos; sus datos viven en los nodos de memoria):
+En `lab.conf` los nodos 0 y 1 llevan la IP del monitor (`app_nodes = 2`) y los de memoria van del 2 en adelante.
+Terminales 2 y 3, las aplicaciones (corren solo aquí, con hilos, hasta dos a la vez; sus datos viven en los nodos de memoria):
 
 ```
 ./lab.sh mm                       # matrices 1024x1024, 4 hilos
 ./lab.sh sort                     # 20 millones de enteros, 4 hilos   (./lab.sh sort 50000000 4)
+./lab.sh datos && ./lab.sh sort numeros.txt   # datos reales: tamaños de los archivos del disco -> ordenado.txt
 ./lab.sh guardar video.mp4        # archivo grande a la memoria de los nodos (bloques de 16 MiB)
 ./lab.sh leer video.mp4 copia.mp4 # lo trae por la red, verifica CRC32
 ./lab.sh borrar video.mp4         # libera la memoria

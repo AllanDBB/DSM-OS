@@ -115,7 +115,7 @@ typedef struct {
     uint32_t max_msg; uint32_t tx_queue_max;
     uint16_t max_app_threads; uint16_t max_allocs; uint32_t sync_timeout_ms;
     uint8_t max_retries; uint8_t msg_crc; uint8_t http_enable; uint8_t repl_factor;
-    uint32_t n_nodes; char bind_addr[16]; char http_bind[16];
+    uint32_t n_nodes; uint32_t app_nodes; char bind_addr[16]; char http_bind[16];   /* app_nodes: nodos 0..app_nodes-1 son del monitor (apps) */
     struct { char host[DSM_HOST_LEN]; uint32_t ip4; } nodes[DSM_MAX_NODES];
 } dsm_config_t;
 

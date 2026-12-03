@@ -290,6 +290,7 @@ dsm_err_t dsm_write(void *dst, const void *src, size_t n) { int r = acquire_rang
 /* ---------- consulta de estado ---------- */
 int dsm_node_id(void) { return G.self; }
 int dsm_node_count(void) { return G.cfg.n_nodes; }
+int dsm_app_nodes(void) { return G.cfg.app_nodes; }
 dsm_err_t dsm_node_info(int n, dsm_node_info_t *o) {
     if (!G.inited || n < 0 || n >= (int)G.cfg.n_nodes) return DSM_E_INVAL;
     pthread_mutex_lock(&G.peer_mu); node_info_t *p = &G.peers[n]; memset(o, 0, sizeof *o);

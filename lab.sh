@@ -12,11 +12,14 @@
 #
 #   EN EL MONITOR (nodo 0):
 #   ./lab.sh panel [seg]         panel en vivo: todos los nodos, su memoria, tráfico y lo guardado (Ctrl+C sale)
-#   ./lab.sh mm [N] [hilos]      multiplicación de matrices (por defecto N=1024, 4 hilos)
-#   ./lab.sh sort [N] [hilos]    ordenamiento paralelo (por defecto 20 000 000 enteros, 4 hilos)
+#   ./lab.sh mm [N] [hilos]      multiplicación de matrices (N=1024, 4 hilos); muestra A, B, C y las deja en salida_mm/
+#   ./lab.sh sort [N] [hilos] [salida]       ordenamiento paralelo de N enteros (20 000 000, 4 hilos)
+#   ./lab.sh datos               crea numeros.txt con los tamaños reales de los archivos de esta computadora
+#   ./lab.sh sort numeros.txt [hilos]        ordena ese archivo (datos reales); salida en ordenado.txt
 #   ./lab.sh guardar ARCHIVO [nombre]   guarda un archivo (p. ej. un video) en la memoria de los nodos
 #   ./lab.sh leer NOMBRE [salida]       lo lee de vuelta por la red, verifica CRC32 y lo escribe en salida
 #   ./lab.sh borrar NOMBRE              libera su memoria
+#   Se pueden correr VARIAS aplicaciones a la vez, cada una en su terminal (hasta app_nodes de lab.conf).
 #
 #   CONSULTAS (desde cualquier computadora):
 #   ./lab.sh nodos               estado de los nodos visto por cada uno
@@ -45,16 +48,25 @@ node_id() {
 $(nodes)
 EOF
     [ "$n" -eq 1 ] && { echo $found; return 0; }
+    first=$(echo $found | awk '{print $1}'); last=$(echo $found | awk '{print $NF}')
+    [ "$n" -gt 1 ] && [ "$last" -lt "${APP_NODES:-1}" ] && { echo "$first"; return 0; }   # el monitor: varios números de aplicación
     [ "$n" -eq 0 ] && die "la IP de esta computadora ($(echo $mine | tr '\n' ' ')) no está en [nodes] de $CONF (o fuerce el número: NODO=<n> ./lab.sh ...)"
     die "esta computadora aparece varias veces en [nodes] ($found); use el número a mano: ./apps/... $CONF <nodo>"
 }
 
-PORT_BASE=$(key port_base); MAX_NODES=$(key max_nodes)
-PORT_BASE=${PORT_BASE:-28200}; MAX_NODES=${MAX_NODES:-8}
-PORT_END=$((PORT_BASE + 5 * MAX_NODES - 1))      # datos, heartbeat, control, http (y uno de reserva)
+PORT_BASE=$(key port_base); MAX_NODES=$(key max_nodes); APP_NODES=$(key app_nodes)
+PORT_BASE=${PORT_BASE:-28200}; MAX_NODES=${MAX_NODES:-8}; APP_NODES=${APP_NODES:-1}
+PORT_END=$((PORT_BASE + 4 * MAX_NODES - 1))      # datos, heartbeat, control, http
 
+# ¿hay un proceso escuchando en el puerto TCP $1 de esta computadora?
+listening() { h=$(printf '%04X' "$1"); for t in /proc/net/tcp /proc/net/tcp6; do [ -r $t ] || continue
+    awk -v h=":$h" 'FNR>1 && $4=="0A" && substr($2, length($2)-4)==h {f=1} END{exit !f}' $t && return 0; done; return 1; }
+# las aplicaciones corren en el monitor; cada una toma el primer número de aplicación libre (0..app_nodes-1)
 monitor_only() { id=$(node_id) || exit 1
-    [ "$id" -eq 0 ] || die "las aplicaciones se corren solo en el MONITOR (nodo 0). Esta computadora es el nodo $id: aquí corra './lab.sh memoria'"; }
+    [ "$id" -lt "$APP_NODES" ] || die "las aplicaciones se corren solo en el MONITOR (nodos 0..$((APP_NODES-1))). Esta computadora es el nodo $id: aquí corra './lab.sh memoria'"
+    if [ -n "${NODO:-}" ]; then APPID=$NODO; return; fi
+    i=0; while [ $i -lt "$APP_NODES" ]; do listening $((PORT_BASE + i)) || { APPID=$i; echo "(aplicación en el nodo $i)" >&2; return; }; i=$((i+1)); done
+    die "ya corren $APP_NODES aplicaciones en el monitor (app_nodes = $APP_NODES en $CONF); espere a que termine una"; }
 
 cmd=${1:-ayuda}; [ $# -gt 0 ] && shift
 case "$cmd" in
@@ -82,7 +94,7 @@ preparar)
         echo "   AVISO: [nodes] todavía tiene las IP de ejemplo (192.168.1.10x). Ponga las IP reales."
     fi
     if id=$(node_id 2>/tmp/dsm_id.err); then
-        if [ "$id" -eq 0 ]; then echo "   Esta computadora es el NODO 0: el MONITOR"; else echo "   Esta computadora es el NODO $id: nodo de MEMORIA"; fi
+        if [ "$id" -lt "$APP_NODES" ]; then echo "   Esta computadora es el MONITOR (nodos 0..$((APP_NODES-1)): aplicaciones)"; else echo "   Esta computadora es el NODO $id: nodo de MEMORIA"; fi
     else echo "   AVISO: $(cat /tmp/dsm_id.err)"; fi
     echo "   Huella de $CONF: $(md5sum "$CONF" | cut -c1-8)   <- debe ser IGUAL en todas las computadoras"
     echo "== 6. Firewall (puertos TCP $PORT_BASE-$PORT_END)"
@@ -98,16 +110,20 @@ preparar)
     ;;
 id) node_id ;;
 memoria) id=$(node_id) || exit 1
-    [ "$id" -ne 0 ] || die "esta computadora es el MONITOR (nodo 0): aquí se corren las aplicaciones ('./lab.sh mm', './lab.sh panel'...)"
+    [ "$id" -ge "$APP_NODES" ] || die "esta computadora es el MONITOR (nodo $id): aquí se corren las aplicaciones ('./lab.sh mm', './lab.sh panel'...)"
     exec ./apps/memnode "$CONF" "$id" ;;
-mm) monitor_only; exec ./apps/mm "$CONF" 0 "${1:-1024}" "${2:-4}" ;;
-sort) monitor_only; exec ./apps/sortdsm "$CONF" 0 "${1:-20000000}" "${2:-4}" ;;
+mm) monitor_only; exec ./apps/mm "$CONF" "$APPID" "${1:-1024}" "${2:-4}" "${3:-salida_mm}" ;;
+sort) monitor_only; if [ -f "${1:-}" ]; then out=${3:-ordenado.txt}; else out=${3:-}; fi
+    exec ./apps/sortdsm "$CONF" "$APPID" "${1:-20000000}" "${2:-4}" $out ;;
+datos) n=${1:-5000000}; echo "Juntando los tamaños reales (bytes) de hasta $n archivos de esta computadora en numeros.txt..."
+    find / -xdev -type f -printf '%s\n' 2>/dev/null | head -n "$n" > numeros.txt
+    echo "listo: $(wc -l < numeros.txt) números.  Ordénelos en la DSM:  ./lab.sh sort numeros.txt" ;;
 guardar) monitor_only; [ $# -ge 1 ] && [ -f "$1" ] || die "uso: ./lab.sh guardar <archivo existente> [nombre]"
-    exec ./apps/filestore "$CONF" 0 guardar "$@" ;;
+    exec ./apps/filestore "$CONF" "$APPID" guardar "$@" ;;
 leer) monitor_only; [ $# -ge 1 ] || die "uso: ./lab.sh leer <nombre> [salida]"
-    exec ./apps/filestore "$CONF" 0 leer "$@" ;;
+    exec ./apps/filestore "$CONF" "$APPID" leer "$@" ;;
 borrar) monitor_only; [ $# -ge 1 ] || die "uso: ./lab.sh borrar <nombre>"
-    exec ./apps/filestore "$CONF" 0 borrar "$1" ;;
+    exec ./apps/filestore "$CONF" "$APPID" borrar "$1" ;;
 panel) exec ./tools/dsmctl -c "$CONF" panel "${1:-2}" ;;
 nodos) exec ./tools/dsmctl -c "$CONF" all nodes ;;
 ctl) exec ./tools/dsmctl -c "$CONF" all "$@" ;;

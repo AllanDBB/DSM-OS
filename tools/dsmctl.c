@@ -42,7 +42,8 @@ static void panel_once(const dsm_config_t *c, const char *conf) {
     printf("NODO  IP               PROGRAMA    PID      CONEX  SEGMENTO USADO          COPIAS  FALLAS     PÁG.ENV    PÁG.REC  LAT.MEDIA  ACTIVO\n");
     for (uint32_t n = 0; n < c->n_nodes; n++) {
         char *r = fetch(c, (int)n, "resumen", 1);
-        if (!r || strncmp(r, "R ", 2)) { printf("%4u  %-15s  %s\n", n, c->nodes[n].host, r ? "(versión vieja del DSM: no entiende 'resumen')" : "-- no responde (sin programa DSM corriendo) --"); free(r); continue; }
+        if (!r || strncmp(r, "R ", 2)) { printf("%4u  %-15s  %s\n", n, c->nodes[n].host, r ? "(versión vieja del DSM: no entiende 'resumen')" :
+                   n < c->app_nodes ? "-- monitor: libre (aquí corre una aplicación cuando se lanza) --" : "-- no responde (nodo de memoria apagado) --"); free(r); continue; }
         int id, pid; char prog[32], conx[16]; double u, tot; unsigned cop, tmo; unsigned long fl, ps, pr, lat, up;
         if (sscanf(r, "R %d %31s %d %15s %lf %lf %u %lu %lu %lu %lu %u %lu", &id, prog, &pid, conx, &u, &tot, &cop, &fl, &ps, &pr, &lat, &tmo, &up) == 13) {
             char seg[32]; snprintf(seg, sizeof seg, "%.1f / %.1f MiB", u, tot);

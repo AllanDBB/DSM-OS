@@ -26,6 +26,22 @@ static void tag_index(char *t, const char *name) { snprintf(t, DSM_TAG_LEN, "f:%
 static void tag_block(char *t, const char *name, uint32_t i) { snprintf(t, DSM_TAG_LEN, "f:%.12s.%hu", name, (unsigned short)i); }   /* nombre: 12 caracteres significativos */
 static const char *base_name(const char *path) { const char *s = strrchr(path, '/'); return s ? s + 1 : path; }
 
+static const char *ftype(const uint8_t *b, size_t n) {
+    if (n >= 8 && !memcmp(b + 4, "ftyp", 4)) return "video MP4/MOV";
+    if (n >= 4 && !memcmp(b, "\x1a\x45\xdf\xa3", 4)) return "video MKV/WebM";
+    if (n >= 4 && !memcmp(b, "RIFF", 4)) return "AVI/WAV";
+    if (n >= 3 && !memcmp(b, "\xff\xd8\xff", 3)) return "imagen JPEG";
+    if (n >= 4 && !memcmp(b, "\x89PNG", 4)) return "imagen PNG";
+    if (n >= 4 && !memcmp(b, "%PDF", 4)) return "documento PDF";
+    if (n >= 2 && !memcmp(b, "PK", 2)) return "ZIP/DOCX";
+    if (n >= 2 && b[0] == 0x1f && b[1] == 0x8b) return "comprimido gzip";
+    if (n >= 3 && !memcmp(b, "ID3", 3)) return "audio MP3";
+    for (size_t i = 0; i < n; i++) if (b[i] < 9 || (b[i] > 13 && b[i] < 32)) return "binario";
+    return "texto";
+}
+static void hexline(const char *what, const uint8_t *b, size_t n) {
+    printf("%s", what); for (size_t i = 0; i < n && i < 16; i++) printf(" %02x", b[i]); printf("\n");
+}
 static int guardar(const char *path, const char *name) {
     FILE *f = fopen(path, "rb"); CHECK(f, "no se puede abrir %s", path);
     fseek(f, 0, SEEK_END); uint64_t size = ftell(f); fseek(f, 0, SEEK_SET);
@@ -35,6 +51,9 @@ static int guardar(const char *path, const char *name) {
     fprintf(stderr, "Guardando '%s' (%.1f MiB) en %u bloque(s):\n", name, size / 1048576.0, nblk);
     index_t *ix = mon_alloc(sizeof(index_t), t);
     uint8_t *buf = malloc(IOBUF); uint32_t crc = 0; double t0 = mon_now();
+    { size_t n = fread(buf, 1, 16, f); fseek(f, 0, SEEK_SET);
+      printf("\n== ENTRADA ==\n  archivo %s: %lu bytes (%.1f MiB), tipo %s\n", path, (unsigned long)size, size / 1048576.0, ftype(buf, n));
+      hexline("  primeros bytes:", buf, n); fflush(stdout); }
     for (uint32_t b = 0; b < nblk; b++) {
         uint64_t off0 = (uint64_t)b * BLKBYTES, len = size - off0 < BLKBYTES ? size - off0 : BLKBYTES;
         tag_block(t, name, b); uint8_t *m = mon_alloc(len ? len : 1, t);
@@ -59,7 +78,7 @@ static int leer(const char *name, const char *out_path) {
     index_t h; CHECK(dsm_read(&h, ix, sizeof h) == 0 && h.magic == MAGIC, "índice inválido");
     fprintf(stderr, "Leyendo '%s' (%.1f MiB, %u bloque(s)) desde los nodos de memoria:\n", name, h.size / 1048576.0, h.nblk);
     FILE *out = out_path ? fopen(out_path, "wb") : NULL; CHECK(!out_path || out, "no se puede crear %s", out_path);
-    uint8_t *buf = malloc(IOBUF); uint32_t crc = 0; double t0 = mon_now();
+    uint8_t *buf = malloc(IOBUF), first[16]; size_t nfirst = 0; uint32_t crc = 0; double t0 = mon_now();
     for (uint32_t b = 0; b < h.nblk; b++) {
         uint64_t off0 = (uint64_t)b * h.blkbytes, len = h.size - off0 < h.blkbytes ? h.size - off0 : h.blkbytes;
         tag_block(t, name, b); uint8_t *m = dsm_find(t, NULL); CHECK(m, "falta el bloque %u", b);
@@ -67,12 +86,19 @@ static int leer(const char *name, const char *out_path) {
         for (uint64_t o = 0; o < len; o += IOBUF) {
             size_t n = len - o < IOBUF ? len - o : IOBUF;
             dsm_err_t e = dsm_read(buf, m + o, n); CHECK(e == 0, "dsm_read del bloque %u: %s", b, dsm_strerror(e));
+            if (!nfirst) { nfirst = n < 16 ? n : 16; memcpy(first, buf, nfirst); }
             crc = crc32u(crc, buf, n); if (out) CHECK(fwrite(buf, 1, n, out) == n, "escritura de %s", out_path);
         }
     }
     if (out) fclose(out);
     free(buf);
     double dt = mon_now() - t0; int ok = crc == h.crc;
+    printf("\n== SALIDA ==\n  '%s': %lu bytes traídos de %u bloque(s) en los nodos de memoria, tipo %s\n", name, (unsigned long)h.size, h.nblk, ftype(first, nfirst));
+    hexline("  primeros bytes:", first, nfirst);
+    printf("  CRC32 %08x, el guardado era %08x: %s\n", crc, h.crc, ok ? "IDÉNTICO" : "DISTINTO");
+    if (out) printf("  copia escrita en %s   (ábrala para verla:  xdg-open %s   o compárela:  cmp original %s)\n", out_path, out_path, out_path);
+    else printf("  (para tener la copia en disco:  leer %s <archivo_salida>)\n", name);
+    printf("\n"); fflush(stdout);
     fprintf(stderr, "%s leído '%s': %lu bytes por la red, crc32=%08x (esperado %08x), %.2f s (%.1f MiB/s)%s%s\n", ok ? "PASS" : "FAIL",
             name, (unsigned long)h.size, crc, h.crc, dt, h.size / 1048576.0 / dt, out ? "; copia en " : "", out ? out_path : "");
     return ok ? 0 : 1;
