@@ -14,7 +14,7 @@ tools/dsmctl: tools/dsmctl.c src/config.c src/util.c
 	$(CC) $(CFLAGS) -o $@ $^
 tools/dsmlaunch: tools/dsmlaunch.c src/config.c src/util.c
 	$(CC) $(CFLAGS) -o $@ $^
-apps/%: apps/%.c libdsm.a
+apps/%: apps/%.c apps/monitor.h libdsm.a
 	$(CC) $(CFLAGS) -o $@ $< libdsm.a
 test: all
 	sh test/run2.sh

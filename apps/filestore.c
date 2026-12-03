@@ -3,7 +3,7 @@
  *   filestore <conf> <nodo> guardar <archivo> [nombre]   copia el archivo a la DSM, repartido en los nodos de memoria
  *   filestore <conf> <nodo> leer    <nombre> [salida]   lo lee de vuelta por la red, verifica el CRC32 y lo escribe
  *   filestore <conf> <nodo> borrar  <nombre>            libera su memoria en los nodos
- *   filestore <conf> <nodo> lista                       muestra los archivos guardados
+ *   (lo que hay guardado se ve con: dsmctl -c <conf> panel)
  *
  * El archivo se parte en bloques de 16 MiB; cada bloque es una asignación propia en el siguiente nodo de memoria
  * (por turnos), y un índice guarda tamaño, CRC32 y número de bloques. Al terminar 'guardar', el monitor devuelve las

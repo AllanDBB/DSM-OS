@@ -6,7 +6,7 @@ CONF2=test/test.conf; APPS2=test/apps.conf; APPS4=test/apps4.conf; FAIL=0
 ok()  { echo "  [ OK ] $1"; }
 bad() { echo "  [FALLA] $1"; FAIL=1; }
 chk() { if grep -q "$2" "$3"; then ok "$1"; else bad "$1"; fi; }
-cleanup() { pkill -f "apps/(t_e3|t_fail|t_review|mm|sortdsm|filestore)" 2>/dev/null; }
+cleanup() { pkill -f "apps/(t_e3|t_fail|t_review|mm|sortdsm|filestore|memnode)" 2>/dev/null; }
 trap cleanup EXIT
 
 echo "== 1. Candados, barreras, dsm_find/dsm_free, asignación entre segmentos y writeback al salir (t_e3)"
@@ -27,32 +27,44 @@ chk "página modificada en el nodo caído marcada perdida" "marcada como perdida
 chk "candado del nodo caído liberado" "candado del nodo caído liberado" /tmp/dsm3_f0.log
 chk "barrera con nodo caído no completa" "^PASS nodo 0" /tmp/dsm3_f0.log
 
-echo "== 3. Multiplicación de matrices 512x512 (mm), 2 nodos x 2 hilos"
-./apps/mm $APPS2 0 512 2 >/tmp/dsm3_m0.log 2>&1 & P0=$!; ./apps/mm $APPS2 1 512 2 >/tmp/dsm3_m1.log 2>&1 & P1=$!; wait $P0; wait $P1
-grep -h "PASS\|FAIL\|^nodo" /tmp/dsm3_m0.log /tmp/dsm3_m1.log; chk "resultado exacto" "^PASS mm" /tmp/dsm3_m0.log
-echo "== 3b. Multiplicación de matrices 768x768, 4 nodos"
-for n in 0 1 2 3; do ./apps/mm $APPS4 $n 768 1 >/tmp/dsm3_m4_$n.log 2>&1 & done; wait
-grep -h "PASS\|FAIL" /tmp/dsm3_m4_0.log; chk "resultado exacto con 4 nodos" "^PASS mm" /tmp/dsm3_m4_0.log
-
-echo "== 4. Ordenamiento paralelo de 8 M enteros (sortdsm), 2 nodos x 2 hilos"
-./apps/sortdsm $APPS2 0 8000000 2 >/tmp/dsm3_s0.log 2>&1 & P0=$!; ./apps/sortdsm $APPS2 1 8000000 2 >/tmp/dsm3_s1.log 2>&1 & P1=$!
-sleep 1.5
-echo "--- dsmctl all allocs (durante la ejecución)"; ./tools/dsmctl -c $APPS2 all allocs 2>&1 | head -12
-echo "--- página HTML del nodo 0 (puerto 28212) y vista global"
-curl -s --noproxy '*' http://127.0.0.1:28212/global > /tmp/dsm3_http.html 2>/dev/null; sed 's/<[^>]*>//g' /tmp/dsm3_http.html | grep -m4 "Nodo . — \|Nodos"
-chk "HTML global muestra a los dos nodos" "Nodo 1 — estad" /tmp/dsm3_http.html
-wait $P0; wait $P1
-grep -h "PASS\|FAIL\|^nodo" /tmp/dsm3_s0.log /tmp/dsm3_s1.log; chk "datos ordenados y conservados" "^PASS sortdsm" /tmp/dsm3_s0.log
-echo "== 4b. Ordenamiento de 6 M enteros, 4 nodos"
-for n in 0 1 2 3; do ./apps/sortdsm $APPS4 $n 6000000 1 >/tmp/dsm3_s4_$n.log 2>&1 & done; wait
-grep -h "PASS\|FAIL" /tmp/dsm3_s4_0.log; chk "ordenamiento correcto con 4 nodos" "^PASS sortdsm" /tmp/dsm3_s4_0.log
-
-echo "== 5. Archivo de 100 MB repartido entre dos nodos (filestore): guardar en nodo 0, leer y reescribir desde nodo 1"
-head -c 100000000 /dev/urandom > /tmp/dsm3_big.bin
-./apps/filestore $APPS2 0 /tmp/dsm3_big.bin >/tmp/dsm3_fs0.log 2>&1 & P0=$!; ./apps/filestore $APPS2 1 /tmp/dsm3_big.bin /tmp/dsm3_big.out >/tmp/dsm3_fs1.log 2>&1 & P1=$!; wait $P0; wait $P1
-grep -h "PASS\|FAIL\|guardado" /tmp/dsm3_fs0.log /tmp/dsm3_fs1.log; chk "CRC32 coincide en el nodo 1" "^PASS nodo 1" /tmp/dsm3_fs1.log
-if cmp -s /tmp/dsm3_big.bin /tmp/dsm3_big.out; then ok "el archivo reescrito es idéntico (cmp)"; else bad "el archivo reescrito difiere"; fi
+echo "== 3. Modelo monitor: 3 nodos de memoria persistentes (memnode) y el monitor (nodo 0) corre las aplicaciones"
+for n in 1 2 3; do ./apps/memnode $APPS4 $n >/tmp/dsm3_mem$n.log 2>&1 & done
+sleep 1
+echo "--- 3a. mm 512x512 con 4 hilos en el monitor; A, B y C viven en los nodos de memoria"
+./apps/mm $APPS4 0 512 4 >/tmp/dsm3_m.log 2>&1
+grep -h "en el nodo\|PASS\|FAIL" /tmp/dsm3_m.log; chk "mm: resultado exacto" "^PASS mm" /tmp/dsm3_m.log
+chk "mm: datos en los nodos de memoria 1, 2 y 3" "mm.C .* en el nodo 3" /tmp/dsm3_m.log
+echo "--- 3b. sortdsm 6 M enteros con 4 hilos; panel y página web mientras corre"
+./apps/sortdsm $APPS4 0 6000000 4 >/tmp/dsm3_s.log 2>&1 & P0=$!
+sleep 1
+./tools/dsmctl -c $APPS4 panel 0 >/tmp/dsm3_panel.log 2>&1; head -12 /tmp/dsm3_panel.log
+chk "panel: ve al monitor corriendo sortdsm" "sortdsm" /tmp/dsm3_panel.log
+chk "panel: ve a los nodos de memoria" "memnode" /tmp/dsm3_panel.log
+chk "panel: lista los datos guardados" "sort.X" /tmp/dsm3_panel.log
+curl -s --noproxy '*' http://127.0.0.1:28213/global > /tmp/dsm3_http.html 2>/dev/null
+chk "página web de un nodo de memoria muestra todo el sistema" "Nodo 0 — estad" /tmp/dsm3_http.html
+wait $P0; grep -h "PASS\|FAIL" /tmp/dsm3_s.log; chk "sortdsm: ordenado, misma suma y XOR" "^PASS sortdsm" /tmp/dsm3_s.log
+echo "--- 3c. Archivo de 40 MB: se guarda, el monitor termina, y otro proceso lo lee después (persistencia)"
+head -c 40000000 /dev/urandom > /tmp/dsm3_big.bin
+./apps/filestore $APPS4 0 guardar /tmp/dsm3_big.bin video >/tmp/dsm3_fs0.log 2>&1
+./apps/filestore $APPS4 0 leer video /tmp/dsm3_big.out >/tmp/dsm3_fs1.log 2>&1
+grep -h "PASS\|FAIL" /tmp/dsm3_fs0.log /tmp/dsm3_fs1.log; chk "lectura posterior con CRC32 correcto" "^PASS leído" /tmp/dsm3_fs1.log
+if cmp -s /tmp/dsm3_big.bin /tmp/dsm3_big.out; then ok "el archivo leído es idéntico (cmp)"; else bad "el archivo leído difiere"; fi
+./apps/filestore $APPS4 0 borrar video >/tmp/dsm3_fs2.log 2>&1; chk "borrar libera los bloques" "^PASS borrado" /tmp/dsm3_fs2.log
 rm -f /tmp/dsm3_big.bin /tmp/dsm3_big.out
+echo "--- 3d. El monitor muere con kill -9 a mitad de un ordenamiento; los nodos de memoria limpian y siguen"
+./apps/sortdsm $APPS4 0 8000000 1 >/tmp/dsm3_k.log 2>&1 & P0=$!; sleep 1; kill -9 $P0; wait $P0 2>/dev/null; sleep 6
+chk "los nodos de memoria liberan lo del monitor caído" "cayó sin despedirse" /tmp/dsm3_mem1.log
+./apps/mm $APPS4 0 300 4 >/tmp/dsm3_m2.log 2>&1; chk "un monitor nuevo trabaja normal" "^PASS mm" /tmp/dsm3_m2.log
+echo "--- 3e. Un nodo de memoria apagado: el monitor sigue con los que hay"
+pkill -INT -f "apps/memnode $APPS4 3"; sleep 1
+./apps/mm $APPS4 0 300 4 >/tmp/dsm3_m3.log 2>&1; grep -h "AVISO\|PASS\|FAIL" /tmp/dsm3_m3.log
+chk "aviso del nodo que falta" "nodo 3 no está en línea" /tmp/dsm3_m3.log; chk "resultado exacto con 2 nodos de memoria" "^PASS mm" /tmp/dsm3_m3.log
+pkill -INT -f "apps/memnode $APPS4"; sleep 1
+echo "--- 3f. Dos computadoras (monitor + 1 nodo de memoria)"
+./apps/memnode $APPS2 1 >/tmp/dsm3_mem2pc.log 2>&1 & PM=$!; sleep 1
+./apps/mm $APPS2 0 512 2 >/tmp/dsm3_m2pc.log 2>&1; grep -h "PASS\|FAIL" /tmp/dsm3_m2pc.log; chk "mm con 2 computadoras" "^PASS mm" /tmp/dsm3_m2pc.log
+kill -INT $PM; wait $PM
 
 echo "== 6. Regresión de la revisión final: hilos efímeros (reciclaje de ranuras), 1000 candados, 300 barreras (t_review)"
 ./apps/t_review $CONF2 0 >/tmp/dsm3_r0.log 2>&1 & P0=$!; ./apps/t_review $CONF2 1 >/tmp/dsm3_r1.log 2>&1 & P1=$!; wait $P0; wait $P1

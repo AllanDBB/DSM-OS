@@ -1,23 +1,29 @@
 #!/bin/sh
-# lab.sh — ayuda para correr el DSM en varias computadoras del laboratorio.
+# lab.sh — ayuda para correr el DSM en las computadoras del laboratorio (modelo monitor).
 #
-#   ./lab.sh preparar            compila, revisa dependencias, firewall y lab.conf (correr en CADA computadora)
+#   Una computadora es el MONITOR (nodo 0): ahí se corren las aplicaciones, con varios hilos.
+#   Las demás son NODOS DE MEMORIA: solo aportan su memoria, se encienden una vez y quedan encendidas.
+#
+#   ./lab.sh preparar            compila, revisa dependencias, firewall y lab.conf (en CADA computadora)
 #   ./lab.sh id                  número de nodo de esta computadora (según su IP y [nodes] de lab.conf)
-#   ./lab.sh basic               prueba rápida de conexión (solo en los nodos 0 y 1)
-#   ./lab.sh mm [N] [hilos]      multiplicación de matrices (en TODAS; por defecto N=1024, 2 hilos)
-#   ./lab.sh sort [N] [hilos]    ordenamiento paralelo (en TODAS; por defecto 20 000 000 enteros, 2 hilos)
-#   ./lab.sh archivo ARCHIVO     nodo 0: guarda ARCHIVO en la DSM
-#   ./lab.sh archivo [SALIDA]    demás nodos: lo leen por la red, verifican CRC y lo escriben en SALIDA
-#   ./lab.sh nodos               estado de todos los nodos (desde cualquiera)
-#   ./lab.sh ctl stats|pages|allocs   consultas de todos los nodos
-#   ./lab.sh web                 dirección de la página HTML de esta computadora
 #
-#   EJECUCIÓN DISTRIBUIDA (lanzar desde una sola computadora):
-#   ./lab.sh nodo                en CADA computadora, una vez: queda esperando órdenes (Ctrl+C para salir)
-#   ./lab.sh todos mm [N] [h]    desde CUALQUIER computadora (en otra terminal): arranca la app en todas a la vez
-#   ./lab.sh todos sort [N] [h]  /  ./lab.sh todos archivo video.mp4  /  ./lab.sh todos basic
+#   EN CADA NODO DE MEMORIA (nodos 1..5):
+#   ./lab.sh memoria             enciende el nodo de memoria y lo deja corriendo (Ctrl+C para apagarlo)
 #
-# Otro archivo de configuración: CONF=otro.conf ./lab.sh ...      Forzar el número de nodo: NODO=3 ./lab.sh mm
+#   EN EL MONITOR (nodo 0):
+#   ./lab.sh panel [seg]         panel en vivo: todos los nodos, su memoria, tráfico y lo guardado (Ctrl+C sale)
+#   ./lab.sh mm [N] [hilos]      multiplicación de matrices (por defecto N=1024, 4 hilos)
+#   ./lab.sh sort [N] [hilos]    ordenamiento paralelo (por defecto 20 000 000 enteros, 4 hilos)
+#   ./lab.sh guardar ARCHIVO [nombre]   guarda un archivo (p. ej. un video) en la memoria de los nodos
+#   ./lab.sh leer NOMBRE [salida]       lo lee de vuelta por la red, verifica CRC32 y lo escribe en salida
+#   ./lab.sh borrar NOMBRE              libera su memoria
+#
+#   CONSULTAS (desde cualquier computadora):
+#   ./lab.sh nodos               estado de los nodos visto por cada uno
+#   ./lab.sh ctl stats|pages|allocs     detalle de cada nodo
+#   ./lab.sh web                 direcciones de las páginas HTML de los nodos (se abren desde el monitor)
+#
+# Otro archivo de configuración: CONF=otro.conf ./lab.sh ...      Forzar el número de nodo: NODO=3 ./lab.sh memoria
 set -u
 cd "$(dirname "$0")" || exit 1
 CONF=${CONF:-lab.conf}
@@ -45,7 +51,10 @@ EOF
 
 PORT_BASE=$(key port_base); MAX_NODES=$(key max_nodes)
 PORT_BASE=${PORT_BASE:-28200}; MAX_NODES=${MAX_NODES:-8}
-PORT_END=$((PORT_BASE + 5 * MAX_NODES - 1))      # datos, heartbeat, control, http y lanzador
+PORT_END=$((PORT_BASE + 5 * MAX_NODES - 1))      # datos, heartbeat, control, http (y uno de reserva)
+
+monitor_only() { id=$(node_id) || exit 1
+    [ "$id" -eq 0 ] || die "las aplicaciones se corren solo en el MONITOR (nodo 0). Esta computadora es el nodo $id: aquí corra './lab.sh memoria'"; }
 
 cmd=${1:-ayuda}; [ $# -gt 0 ] && shift
 case "$cmd" in
@@ -61,7 +70,7 @@ preparar)
     echo "   $(gcc --version | head -1)"
     echo "== 3. Compilación"
     make -s >/tmp/dsm_make.log 2>&1 || { cat /tmp/dsm_make.log; die "falló la compilación"; }
-    [ -x apps/mm ] && [ -x tools/dsmctl ] && [ -x tools/dsmlaunch ] || die "no se generaron los programas"
+    [ -x apps/mm ] && [ -x apps/memnode ] && [ -x tools/dsmctl ] || die "no se generaron los programas"
     echo "   OK (libdsm.a, tools/dsmctl, apps/)"
     echo "== 4. Red"
     echo "   IP de esta computadora: $(myips | grep -v '^127\.' | tr '\n' ' ')"
@@ -72,7 +81,8 @@ preparar)
     if nodes | grep -q '192\.168\.1\.10[1-6]'; then
         echo "   AVISO: [nodes] todavía tiene las IP de ejemplo (192.168.1.10x). Ponga las IP reales."
     fi
-    if id=$(node_id 2>/tmp/dsm_id.err); then echo "   Esta computadora es el NODO $id"
+    if id=$(node_id 2>/tmp/dsm_id.err); then
+        if [ "$id" -eq 0 ]; then echo "   Esta computadora es el NODO 0: el MONITOR"; else echo "   Esta computadora es el NODO $id: nodo de MEMORIA"; fi
     else echo "   AVISO: $(cat /tmp/dsm_id.err)"; fi
     echo "   Huella de $CONF: $(md5sum "$CONF" | cut -c1-8)   <- debe ser IGUAL en todas las computadoras"
     echo "== 6. Firewall (puertos TCP $PORT_BASE-$PORT_END)"
@@ -84,26 +94,26 @@ preparar)
         else echo "   no se pudo leer ufw sin contraseña; si está activo: sudo ufw allow $PORT_BASE:$PORT_END/tcp"; fi
     else echo "   ufw no instalado: nada que hacer"; fi
     echo
-    echo "Listo. Siguiente: './lab.sh basic' en los nodos 0 y 1, luego './lab.sh nodos'."
+    echo "Listo. Siguiente: en los nodos de memoria './lab.sh memoria'; en el monitor './lab.sh panel' y luego './lab.sh mm'."
     ;;
 id) node_id ;;
-basic) id=$(node_id) || exit 1
-    [ "$id" -le 1 ] || die "la prueba básica es solo para los nodos 0 y 1 (este es el $id)"
-    exec ./apps/t_basic "$CONF" "$id" ;;
-mm) id=$(node_id) || exit 1; exec ./apps/mm "$CONF" "$id" "${1:-1024}" "${2:-2}" ;;
-sort) id=$(node_id) || exit 1; exec ./apps/sortdsm "$CONF" "$id" "${1:-20000000}" "${2:-2}" ;;
-archivo) id=$(node_id) || exit 1
-    if [ "$id" -eq 0 ]; then [ $# -ge 1 ] && [ -f "$1" ] || die "en el nodo 0: ./lab.sh archivo <archivo existente>"
-        exec ./apps/filestore "$CONF" 0 "$1"
-    else exec ./apps/filestore "$CONF" "$id" - "${1:-copia_nodo$id.bin}"; fi ;;
+memoria) id=$(node_id) || exit 1
+    [ "$id" -ne 0 ] || die "esta computadora es el MONITOR (nodo 0): aquí se corren las aplicaciones ('./lab.sh mm', './lab.sh panel'...)"
+    exec ./apps/memnode "$CONF" "$id" ;;
+mm) monitor_only; exec ./apps/mm "$CONF" 0 "${1:-1024}" "${2:-4}" ;;
+sort) monitor_only; exec ./apps/sortdsm "$CONF" 0 "${1:-20000000}" "${2:-4}" ;;
+guardar) monitor_only; [ $# -ge 1 ] && [ -f "$1" ] || die "uso: ./lab.sh guardar <archivo existente> [nombre]"
+    exec ./apps/filestore "$CONF" 0 guardar "$@" ;;
+leer) monitor_only; [ $# -ge 1 ] || die "uso: ./lab.sh leer <nombre> [salida]"
+    exec ./apps/filestore "$CONF" 0 leer "$@" ;;
+borrar) monitor_only; [ $# -ge 1 ] || die "uso: ./lab.sh borrar <nombre>"
+    exec ./apps/filestore "$CONF" 0 borrar "$1" ;;
+panel) exec ./tools/dsmctl -c "$CONF" panel "${1:-2}" ;;
 nodos) exec ./tools/dsmctl -c "$CONF" all nodes ;;
-nodo) id=$(node_id) || exit 1; exec ./tools/dsmlaunch -c "$CONF" -n "$id" serve ;;
-todos) [ $# -ge 1 ] || die "uso: ./lab.sh todos mm|sort|archivo|basic [argumentos]"
-    exec ./tools/dsmlaunch -c "$CONF" all "$@" ;;
 ctl) exec ./tools/dsmctl -c "$CONF" all "$@" ;;
-web) id=$(node_id) || exit 1
-    echo "Esta computadora:   http://127.0.0.1:$((PORT_BASE + 3 * MAX_NODES + id))/"
-    echo "Todo el sistema:    http://127.0.0.1:$((PORT_BASE + 3 * MAX_NODES + id))/global"
-    echo "(se abre en el navegador de ESTA computadora; requiere http_enable = 1 y un programa corriendo)" ;;
-*) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' ;;
+web) H=$((PORT_BASE + 3 * MAX_NODES))
+    echo "Páginas HTML (ábralas en el navegador del monitor; requieren http_enable = 1 y http_bind = 0.0.0.0):"
+    nodes | while read -r i host; do echo "   nodo $i:  http://$(resolve "$host"):$((H + i))/        todo el sistema: http://$(resolve "$host"):$((H + i))/global"; done
+    echo "(la del nodo 0 solo responde mientras corre una aplicación; las de los nodos de memoria siempre)" ;;
+*) awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0" ;;
 esac

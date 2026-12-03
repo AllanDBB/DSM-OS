@@ -1,5 +1,5 @@
 /* ctl.c — canal de control (dsmctl y página HTML): una línea de comando, respuesta de texto terminada en ".\n".
- * Comandos: nodes, stats, pages [gpn [n]], allocs, ping.  Cada conexión se atiende en su propio hilo para que
+ * Comandos: nodes, stats, pages [gpn [n]], allocs, resumen, ping.  Cada conexión se atiende en su propio hilo para que
  * dos nodos puedan consultarse mutuamente sin interbloqueo. */
 #include "internal.h"
 #include <sys/socket.h>
@@ -70,13 +70,29 @@ static void cmd_allocs(FILE *o) {
     if (!cnt) fprintf(o, "(sin asignaciones en este nodo)\n");
 }
 
+/* resumen: una fila para el panel del monitor (dsmctl panel) y luego una línea "A ..." por cada tramo alojado aquí */
+static void cmd_resumen(FILE *o) {
+    static char prog[32]; if (!prog[0]) { FILE *f = fopen("/proc/self/comm", "r"); if (!f || !fgets(prog, sizeof prog, f)) strcpy(prog, "?"); if (f) fclose(f); prog[strcspn(prog, "\n")] = 0; }
+    dsm_stats_t s; dsm_get_stats(&s); int on = 0;
+    for (uint32_t i = 0; i < G.cfg.n_nodes; i++) if ((int)i != G.self && peer_state((int)i) == ND_ONLINE) on++;
+    double mib = G.P / 1048576.0;
+    fprintf(o, "R %d %s %d %d/%u %.1f %.1f %u %lu %lu %lu %lu %lu %u\n", G.self, prog, (int)getpid(), on, G.cfg.n_nodes - 1,
+            s.pages_home_alloc * mib, (s.pages_home_alloc + s.pages_home_free) * mib, s.pages_resident,
+            s.read_faults + s.write_faults, s.pages_sent, s.pages_recv, s.fault_lat_us_avg, s.timeouts, s.uptime_s);
+    pthread_mutex_lock(&G.big);
+    for (uint32_t i = 0; i < G.cfg.max_allocs; i++) { alloc_entry_t *e = &G.allocs[i]; if (!e->npages) continue;
+        fprintf(o, "A %d %s %u %d %u %u %u\n", G.self, e->tag[0] ? e->tag : "-", e->owner_node, e->owner_pid, e->npages, e->total_pages, e->first_seq); }
+    pthread_mutex_unlock(&G.big);
+}
+
 void ctl_run(const char *line, FILE *o) {
     if (!strncmp(line, "nodes", 5)) cmd_nodes(o);
     else if (!strncmp(line, "stats", 5)) cmd_stats(o);
     else if (!strncmp(line, "allocs", 6)) cmd_allocs(o);
     else if (!strncmp(line, "pages", 5)) { unsigned long f = 0, c = 64; sscanf(line + 5, "%lu %lu", &f, &c); cmd_pages(o, f, c); }
+    else if (!strncmp(line, "resumen", 7)) cmd_resumen(o);
     else if (!strncmp(line, "ping", 4)) fprintf(o, "pong nodo %d\n", G.self);
-    else fprintf(o, "comando desconocido: %s\n(comandos: nodes, stats, pages [gpn [n]], allocs, ping)\n", line);
+    else fprintf(o, "comando desconocido: %s\n(comandos: nodes, stats, pages [gpn [n]], allocs, resumen, ping)\n", line);
 }
 
 /* consulta el canal de control del nodo 'node' (también el propio) y copia la respuesta a 'out' */
