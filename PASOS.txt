@@ -63,6 +63,18 @@ cd ~/dsm
 
 
 ---------------------------------------------------------------------
+ PRUEBA RAPIDA CON SOLO 2 COMPUTADORAS (lab2.conf)
+---------------------------------------------------------------------
+
+En lab2.conf poner las IP de las 2 maquinas (nodo 0 y nodo 1). Luego:
+
+CONF=lab2.conf ./lab.sh nodo                <- en las 2 (dejarla abierta)
+CONF=lab2.conf ./lab.sh todos mm            <- en una de las 2, otra terminal
+CONF=lab2.conf ./lab.sh todos sort 5000000
+CONF=lab2.conf ./lab.sh todos basic
+
+
+---------------------------------------------------------------------
  PASO 4. Probar la conexion (solo NODO 0 y NODO 1, casi a la vez)
 ---------------------------------------------------------------------
 
