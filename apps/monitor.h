@@ -14,7 +14,7 @@
 #include <errno.h>
 
 static int mon_me, mon_nn, mon_mem[32], mon_nmem, mon_next;
-#define CHECK(c, ...) do { if (!(c)) { fprintf(stderr, "FAIL (línea %d): ", __LINE__); fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); dsm_finalize(); exit(1); } } while (0)   /* se despide: nada de lo guardado se pierde */
+#define CHECK(c, ...) do { if (!(c)) { fprintf(stderr, "FAIL (línea %d): ", __LINE__); fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); exit(1); } } while (0)   /* sin despedirse: los nodos liberan lo que creó este proceso */
 static double mon_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 
 /* Inicia un proceso de aplicación del monitor (nodos 0..app_nodes-1 de la configuración; varias apps pueden correr a
