@@ -134,14 +134,23 @@ Demo de caida:
 
 
 ---------------------------------------------------------------------
- PRUEBA CON SOLO 2 COMPUTADORAS (lab2.conf)
+ PRUEBA CON 3 COMPUTADORAS (lab3.conf)   /   CON 2 (lab2.conf)
 ---------------------------------------------------------------------
 
-En lab2.conf poner las IP de las 2 maquinas (0 = monitor, 1 = memoria).
+En lab3.conf poner las IP de las 3 maquinas:
+   0 = monitor     1 y 2 = nodos de memoria
+(nano lab3.conf; el MISMO archivo en las 3)
 
-CONF=lab2.conf ./lab.sh memoria     <- en el nodo 1
-CONF=lab2.conf ./lab.sh panel       <- en el nodo 0, terminal 1
-CONF=lab2.conf ./lab.sh mm          <- en el nodo 0, terminal 2
+CONF=lab3.conf ./lab.sh preparar      <- en las 3
+CONF=lab3.conf ./lab.sh memoria       <- en la 1 y en la 2 (quedan encendidas)
+CONF=lab3.conf ./lab.sh panel         <- en la 0, terminal 1
+CONF=lab3.conf ./lab.sh mm            <- en la 0, terminal 2
+CONF=lab3.conf ./lab.sh sort
+CONF=lab3.conf ./lab.sh guardar video.mp4
+CONF=lab3.conf ./lab.sh leer video.mp4 copia.mp4
+CONF=lab3.conf ./lab.sh borrar video.mp4
+
+Con 2 computadoras es igual pero con lab2.conf (0 = monitor, 1 = memoria).
 
 
 ---------------------------------------------------------------------
