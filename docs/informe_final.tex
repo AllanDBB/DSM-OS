@@ -65,8 +65,9 @@ hilos, y desde él se ve el estado de todos los nodos (\cx{dsmctl panel}). Los d
 una vez, quedan encendidos y son el hogar de las páginas de su segmento; no ejecutan código de la aplicación. La aplicación
 reserva sus datos en esos segmentos (\cx{DSM\_PLACE\_NODE}, por turnos), de modo que cada acceso es una falla de página que
 se resuelve por la red; la memoria disponible crece con cada nodo. Es la misma biblioteca y el mismo protocolo para
-cualquier proceso: el monitor solo es el único que corre la aplicación. Con \cx{app\_nodes = 2} el monitor ocupa los
-nodos 0 y 1 (misma IP, distintos puertos), así dos aplicaciones independientes corren a la vez en terminales distintas.
+cualquier proceso: el monitor solo es el único que corre la aplicación. Con \cx{app\_nodes = 5} el monitor ocupa los
+nodos 0--4 (misma IP, distintos puertos), así hasta cinco aplicaciones independientes corren a la vez en terminales
+distintas; cada proceso necesita sus propios puertos y el rango asignado (100) alcanza para 25 procesos.
 
 \textbf{Un hilo por conexión y un único pager.} Los hilos lectores solo reciben y encolan mensajes; un único hilo
 \emph{pager} procesa la cola y toda la lógica de coherencia, asignación y sincronización. Eso hace innecesarios candados finos
@@ -281,7 +282,7 @@ Monitor + 3 \cx{memnode}: \cx{mm} 512, 4 hilos & exacto; $A,B,C$ en los nodos 1,
 \cx{filestore} 40 MB & guardar 1,1 s; leído por \emph{otro} proceso 1,1 s; CRC y \cx{cmp} iguales\\
 \cx{kill -9} del monitor & los nodos liberan lo suyo; el siguiente monitor: PASS\\
 Un \cx{memnode} apagado & aviso; la app sigue con 2 nodos: PASS\\
-\cx{sortdsm} y \cx{mm} a la vez (nodos 0 y 1) & ambos PASS; el panel muestra los dos\\
+5 apps a la vez (nodos 0--4) & todas PASS; el panel muestra cada una\\
 Ordenar 269\,151 tamaños reales & PASS; \cx{ordenado.txt}\\
 Monitor reiniciado 126 veces & 21 rondas guardar/leer/mm/sort/borrar sin fallas\\
 \cx{t\_review} & 200 hilos efímeros con 4 ranuras; 1\,000 candados; 300 barreras\\

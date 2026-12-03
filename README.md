@@ -22,7 +22,7 @@ Edite `lab.conf` (mismo archivo en todas): IP reales en `[nodes]`, `port_base = 
     ./apps/sortdsm  lab.conf 0 20000000 4    # ordenamiento de 20 M enteros con 4 hilos         (./lab.sh sort)
     ./apps/filestore lab.conf 0 guardar video.mp4 | leer video.mp4 copia.mp4 | borrar video.mp4
 
-Con `app_nodes = 2` (lab.conf) los nodos 0 y 1 tienen la IP del monitor: se pueden correr dos aplicaciones a la
+Con `app_nodes = 5` y la línea `0-4 = IP_del_monitor` en lab.conf, se pueden correr hasta cinco aplicaciones a la
 vez, cada una en su terminal (`lab.sh` toma el primer número libre). Las apps muestran su entrada y su salida
 (esquinas de A, B y C y `salida_mm/`; primeros y últimos números ordenados y `ordenado.txt`; tipo, bytes y CRC del
 archivo). `./lab.sh datos` crea `numeros.txt` con los tamaños reales de los archivos del disco para `sort`.

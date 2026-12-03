@@ -34,16 +34,18 @@ int cfg_load(const char *path, dsm_config_t *c, uint32_t *crc, char *err, size_t
         if (*s == '[') { in_nodes = !strncmp(s, "[nodes]", 7); continue; }
         char *eq = strchr(s, '='); if (!eq) { snprintf(err, errn, "%s:%d: línea inválida", path, ln); fclose(f); return -1; }
         *eq = 0; char *k = trim(s), *v = trim(eq + 1);
-        if (in_nodes) {
-            int id = atoi(k);
-            if (id < 0 || id >= DSM_MAX_NODES) { snprintf(err, errn, "%s:%d: node_id fuera de rango", path, ln); fclose(f); return -1; }
+        if (in_nodes) {                                    /* "id = host" o un rango "a-b = host" (varios procesos en una computadora) */
+            int id0 = atoi(k), id1 = id0; char *dash = strchr(k, '-'); if (dash) id1 = atoi(dash + 1);
+            if (id0 < 0 || id1 < id0 || id1 >= DSM_MAX_NODES) { snprintf(err, errn, "%s:%d: node_id fuera de rango", path, ln); fclose(f); return -1; }
             struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_STREAM}, *res;
             if (getaddrinfo(v, NULL, &hints, &res)) { snprintf(err, errn, "%s:%d: no resuelve %s", path, ln, v); fclose(f); return -1; }
-            c->nodes[id].ip4 = ((struct sockaddr_in *)res->ai_addr)->sin_addr.s_addr; freeaddrinfo(res);
-            snprintf(c->nodes[id].host, DSM_HOST_LEN, "%s", v);
-            if ((uint32_t)id + 1 > c->n_nodes) c->n_nodes = id + 1;
-            if (seen[id]++) { snprintf(err, errn, "%s:%d: nodo %d repetido", path, ln, id); fclose(f); return -1; }
-            if (cl < sizeof canon) cl += snprintf(canon + cl, sizeof canon - cl, "node%d=%s\n", id, v);
+            uint32_t ip4 = ((struct sockaddr_in *)res->ai_addr)->sin_addr.s_addr; freeaddrinfo(res);
+            for (int id = id0; id <= id1; id++) {
+                c->nodes[id].ip4 = ip4; snprintf(c->nodes[id].host, DSM_HOST_LEN, "%s", v);
+                if ((uint32_t)id + 1 > c->n_nodes) c->n_nodes = id + 1;
+                if (seen[id]++) { snprintf(err, errn, "%s:%d: nodo %d repetido", path, ln, id); fclose(f); return -1; }
+                if (cl < sizeof canon) cl += snprintf(canon + cl, sizeof canon - cl, "node%d=%s\n", id, v);
+            }
             continue;
         }
         int local = 0;

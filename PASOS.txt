@@ -5,9 +5,9 @@
 
 COMO FUNCIONA
   - Una computadora es el MONITOR: ahi se corren las aplicaciones (con
-    hilos) y el panel. En lab.conf ocupa los numeros 0 y 1 (misma IP),
-    asi pueden correr DOS aplicaciones a la vez en terminales distintas.
-  - Las demas son NODOS DE MEMORIA (numeros 2, 3, 4...): solo aportan
+    hilos) y el panel. En lab.conf ocupa los numeros 0-4 (misma IP),
+    asi pueden correr hasta 5 aplicaciones a la vez en terminales distintas.
+  - Las demas son NODOS DE MEMORIA (numeros 5, 6, 7...): solo aportan
     su memoria. Se encienden UNA vez con "./lab.sh memoria" y quedan
     encendidas. No hay que escribir nada mas en ellas.
 
@@ -36,15 +36,14 @@ nano lab.conf
 
 -> Bajar hasta [nodes] y poner las IP reales:
 
-   0 = 10.0.0.21      <- MONITOR
-   1 = 10.0.0.21      <- MONITOR otra vez (la MISMA IP que el 0)
-   2 = 10.0.0.22      <- nodos de memoria, una linea por computadora
-   3 = 10.0.0.23
-   4 = 10.0.0.24
+   0-4 = 10.0.0.21    <- MONITOR (una sola linea)
+   5 = 10.0.0.22      <- nodos de memoria, una linea por computadora
+   6 = 10.0.0.23
+   7 = 10.0.0.24
    ...
-   20 = 10.0.0.40
+   23 = 10.0.0.40
 
-   Hasta 22 nodos de memoria (2 a 23), sin saltarse numeros.
+   Hasta 20 nodos de memoria (5 a 24), sin saltarse numeros.
    Guardar: Ctrl+O, Enter. Salir: Ctrl+X.
 
 -> Copiar ESE lab.conf a la USB y de ahi a las demas:
@@ -83,8 +82,8 @@ Terminal 1 - panel en vivo con toda la info de los nodos:
 
 ./lab.sh panel
 
-Terminal 2 (Ctrl+Shift+T) y Terminal 3 - aplicaciones.
-Se pueden correr DOS a la vez (una en cada terminal).
+Terminal 2, 3, 4... (Ctrl+Shift+T) - aplicaciones.
+Se pueden correr hasta 5 a la vez (una en cada terminal).
 
 MATRICES (muestra A, B y el resultado C; las guarda en salida_mm/):
 ./lab.sh mm                      <- 1024x1024, 4 hilos
@@ -107,10 +106,11 @@ xdg-open copia.mp4               <- se reproduce: llego bien por la red
   termine: se puede leer despues (aparece en el panel).
   Si falta algun nodo de memoria, la app espera 10 s, avisa y sigue.
 
-DEMO DE DOS APPS A LA VEZ:
+DEMO DE VARIAS APPS A LA VEZ:
   Terminal 2:  ./lab.sh sort 50000000 4
   Terminal 3:  ./lab.sh mm 1500 4
-  En el panel se ven los nodos 0 y 1 del monitor corriendo cada una.
+  Terminal 4:  ./lab.sh guardar video.mp4
+  En el panel se ve cada una en su numero (0, 1, 2...) del monitor.
 
 
 ---------------------------------------------------------------------
@@ -134,7 +134,7 @@ Demo de caida:
  PRUEBA CON 3 COMPUTADORAS (lab3.conf)  /  CON 2 (lab2.conf)
 ---------------------------------------------------------------------
 
-nano lab3.conf     -> 0 y 1 = IP del monitor; 2 y 3 = IPs de las otras dos
+nano lab3.conf     -> 0-4 = IP del monitor; 5 y 6 = IPs de las otras dos
                       (el MISMO archivo en las 3)
 
 CONF=lab3.conf ./lab.sh preparar      <- en las 3
@@ -143,7 +143,7 @@ CONF=lab3.conf ./lab.sh panel         <- en el monitor, terminal 1
 CONF=lab3.conf ./lab.sh mm            <- en el monitor, terminal 2
 CONF=lab3.conf ./lab.sh sort          <- (o en la terminal 3, a la vez)
 
-Con 2 computadoras: lab2.conf (0 y 1 = monitor, 2 = memoria).
+Con 2 computadoras: lab2.conf (0-4 = monitor, 5 = memoria).
 
 
 ---------------------------------------------------------------------
@@ -157,8 +157,8 @@ Con 2 computadoras: lab2.conf (0 y 1 = monitor, 2 = memoria).
 "las aplicaciones se corren solo en el MONITOR"
    -> esa computadora es de memoria: ahi va "./lab.sh memoria".
 
-"ya corren 2 aplicaciones en el monitor"
-   -> esperar a que termine una.
+"ya corren 5 aplicaciones en el monitor"
+   -> esperar a que termine una (o subir app_nodes en lab.conf).
 
 "ningun nodo de memoria en linea"
    -> no se corrio "./lab.sh memoria" o no se ven:  ping 10.0.0.22
@@ -174,4 +174,4 @@ En el panel un nodo sale "no responde"
 
 
 Todas las pruebas automaticas en una computadora (~5 min):  make test
-Puertos: TCP 28200-28295 (rango asignado 28200-28299).
+Puertos: TCP 28200-28299 (el rango asignado).

@@ -79,8 +79,8 @@ Terminal 1, panel en vivo con toda la información de los nodos:
 ./lab.sh panel
 ```
 
-En `lab.conf` los nodos 0 y 1 llevan la IP del monitor (`app_nodes = 2`) y los de memoria van del 2 en adelante.
-Terminales 2 y 3, las aplicaciones (corren solo aquí, con hilos, hasta dos a la vez; sus datos viven en los nodos de memoria):
+En `lab.conf` la línea `0-4 = IP` es el monitor (`app_nodes = 5`) y los de memoria van del 5 en adelante.
+Terminales 2 y 3, las aplicaciones (corren solo aquí, con hilos, hasta cinco a la vez; sus datos viven en los nodos de memoria):
 
 ```
 ./lab.sh mm                       # matrices 1024x1024, 4 hilos

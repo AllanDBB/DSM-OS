@@ -33,7 +33,7 @@ CONF=${CONF:-lab.conf}
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 key() { awk -F= -v k="$1" '/^\[/{exit} {sub(/#.*/,""); gsub(/[ \t]/,"")} $1==k{print $2}' "$CONF"; }
-nodes() { awk '/^\[nodes\]/{f=1;next} /^\[/{f=0} f{sub(/#.*/,""); gsub(/[ \t]/,""); if ($0 ~ /^[0-9]+=/) {split($0,a,"="); print a[1], a[2]}}' "$CONF"; }
+nodes() { awk '/^\[nodes\]/{f=1;next} /^\[/{f=0} f{sub(/#.*/,""); gsub(/[ \t]/,""); if ($0 ~ /^[0-9]+(-[0-9]+)?=/) {split($0,a,"="); n=split(a[1],r,"-"); lo=r[1]; hi=(n>1)?r[2]:r[1]; for(i=lo;i<=hi;i++) print i, a[2]}}' "$CONF"; }
 myips() { { hostname -I 2>/dev/null; ip -4 -o addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1; } | tr ' ' '\n' | grep -v '^$' | sort -u; }
 resolve() { case "$1" in *[!0-9.]*) getent ahostsv4 "$1" 2>/dev/null | awk 'NR==1{print $1}' ;; *) echo "$1" ;; esac; }
 
