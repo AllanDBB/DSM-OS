@@ -2,7 +2,7 @@ CC      ?= gcc
 CFLAGS  ?= -O2 -g -Wall -Wextra -Wno-unused-parameter -pthread -Iinclude
 LIBSRC   = src/util.c src/config.c src/network.c src/member.c src/pager.c src/sync.c src/dsm.c src/ctl.c src/http.c
 LIBOBJ   = $(LIBSRC:.c=.o)
-APPS     = apps/t_basic apps/t_counter apps/t_pingpong apps/t_e3 apps/t_fail apps/t_review apps/mm apps/sortdsm apps/filestore
+APPS     = apps/memnode apps/t_basic apps/t_counter apps/t_pingpong apps/t_e3 apps/t_fail apps/t_review apps/mm apps/sortdsm apps/filestore
 .PHONY: all apps test clean
 all: libdsm.a tools/dsmctl tools/dsmlaunch apps
 apps: $(APPS)

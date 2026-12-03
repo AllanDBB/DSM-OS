@@ -85,7 +85,7 @@ int net_send(int dst, uint8_t type, uint64_t gpn, uint32_t txn, uint16_t flags, 
     if (dst < 0 || dst >= DSM_MAX_NODES) return DSM_E_INVAL;
     pthread_mutex_lock(&G.tx_mu[dst]);
     int fd = G.peers[dst].fd_tx, r = DSM_E_NODE_DOWN;
-    if (fd >= 0) { if (wire_send(fd, &h, pl, len) == 0) r = 0; else { shutdown(fd, SHUT_RDWR); close(fd); G.peers[dst].fd_tx = -1; r = DSM_E_NODE_DOWN; } }
+    if (fd >= 0) { if (wire_send(fd, &h, pl, len) == 0) r = 0; else { shutdown(fd, SHUT_RDWR); G.peers[dst].fd_tx = -1; r = DSM_E_NODE_DOWN; }   /* lo cierra su hilo lector */ }
     pthread_mutex_unlock(&G.tx_mu[dst]);
     return r;
 }
@@ -122,11 +122,11 @@ int rpc_deliver(msg_t *m) {
 }
 
 /* ---------- escucha y lectura ---------- */
-typedef struct { int fd; int kind; } conn_t;
+typedef struct { int fd; int kind; int out; } conn_t;   /* out: nodo destino si es un canal de salida, -1 si es entrante */
 
 static void *reader_thread(void *arg) {
     conn_t c = *(conn_t *)arg; free(arg);
-    int peer = -1;
+    int peer = c.out;
     for (;;) {
         msg_t *m = wire_recv(c.fd);
         if (!m) break;
@@ -140,13 +140,15 @@ static void *reader_thread(void *arg) {
         case M_GOODBYE: member_on_goodbye(m->h.src); msg_free(m); break;
         default: inbound_push(m); }
     }
+    /* este hilo es el único que cierra su socket; antes de cerrarlo se avisa (el número de fd aún no se reutiliza) */
+    if (c.out >= 0) member_tx_closed(c.out, c.fd);
+    else if (peer >= 0 && c.kind == 0) member_rx_closed(peer, c.fd);
     close(c.fd);
-    if (G.running && peer >= 0 && c.kind == 0) peer_conn_lost(peer);
     return NULL;
 }
 
-void net_spawn_reader(int fd, int kind) {
-    conn_t *c = malloc(sizeof *c); c->fd = fd; c->kind = kind;
+void net_spawn_reader(int fd, int kind, int out) {
+    conn_t *c = malloc(sizeof *c); c->fd = fd; c->kind = kind; c->out = out;
     pthread_t t; pthread_create(&t, NULL, reader_thread, c); pthread_detach(t);
 }
 static int make_listener(uint16_t port) {
@@ -164,7 +166,7 @@ static void *accept_thread(void *arg) {
         if (poll(&p, 1, 200) <= 0) continue;
         int fd = accept(lfd, NULL, NULL); if (fd < 0) continue;
         int one = 1; setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
-        conn_t *c = malloc(sizeof *c); c->fd = fd; c->kind = kind;
+        conn_t *c = malloc(sizeof *c); c->fd = fd; c->kind = kind; c->out = -1;
         pthread_t t; pthread_create(&t, NULL, reader_thread, c); pthread_detach(t);
     }
     return NULL;

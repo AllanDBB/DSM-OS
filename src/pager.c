@@ -305,7 +305,7 @@ void pager_flush(void) {
         free(buf);
     }
     pthread_mutex_unlock(&G.big);
-    uint64_t end = now_ns() + 5000000000ULL;
+    uint64_t end = now_ns() + 5000000000ULL + (uint64_t)sent * 2000000ULL;   /* 5 s + 2 ms por página */
     for (int i = 0; i < sent; i++) if (sem_wait_until(&wb_sem, end) < 0) { LOG(1, "writeback: %d de %d páginas sin confirmar", sent - i, sent); break; }
     if (sent) LOG(1, "devueltas %d páginas modificadas a sus hogares", sent);
 }
@@ -361,7 +361,7 @@ static void handle_inner(msg_t *m) {
         }
         net_send(src, M_WRITEBACK_ACK, gpn, m->h.txn_id, 0, 0, NULL, 0); break; }
     case M_WRITEBACK_ACK: sem_post(&wb_sem); break;
-    case M_NODE_DOWN: node_down(src); break;
+    case M_NODE_DOWN: node_down(src); if (m->h.status) alloc_drop_owner(src); break;
     case M_LOCK_ACQUIRE: case M_LOCK_RELEASE: case M_BARRIER_ARRIVE: sync_handle_msg(m); break;
     case M_LOCK_GRANT: if (!rpc_deliver(m)) { sync_late_grant(m); break; } return;
     case M_BARRIER_RELEASE: if (!rpc_deliver(m)) break; return;

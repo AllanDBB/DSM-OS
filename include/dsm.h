@@ -1,4 +1,4 @@
-/* dsm.h — API pública del DSM (Prototipo 2) */
+/* dsm.h — API pública del DSM */
 #ifndef DSM_H
 #define DSM_H
 #include <stddef.h>
@@ -38,6 +38,7 @@ dsm_err_t   dsm_errno(void);
 const char *dsm_strerror(dsm_err_t e);
 int         dsm_node_id(void);
 int         dsm_node_count(void);
+int         dsm_home_of(const void *p);                  /* nodo hogar de una dirección de la DSM (-1 si no es de la DSM) */
 dsm_err_t   dsm_node_info(int node, dsm_node_info_t *out);
 dsm_err_t   dsm_get_stats(dsm_stats_t *out);
 #endif

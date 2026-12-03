@@ -1,51 +1,99 @@
-/* filestore — guarda un archivo grande (p. ej. un video) en la memoria distribuida y lo lee desde otros nodos.
- *   uso: filestore conf nodo archivo_entrada [archivo_salida]
- * El nodo 0 carga el archivo con dsm_write (si no cabe en su segmento, el sistema lo reparte entre nodos) y publica
- * tamaño y CRC32 en la cabecera. Los demás nodos lo localizan con dsm_find, verifican el CRC32 leyéndolo por la red y,
- * si se pide, lo escriben a disco (el script de pruebas lo compara con cmp). */
-#include "dsm.h"
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
-#include <time.h>
-static int me, nn;
-static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
-#define CHECK(c, ...) do { if (!(c)) { fprintf(stderr, "FAIL nodo %d (línea %d): ", me, __LINE__); fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); exit(1); } } while (0)
-#define BAR(id) do { int _e = dsm_barrier(id, nn); CHECK(_e == 0, "barrera %d: %s", id, dsm_strerror(_e)); } while (0)
+/* filestore — guarda un archivo grande (p. ej. un video) en la memoria distribuida, en el modelo monitor.
+ *
+ *   filestore <conf> <nodo> guardar <archivo> [nombre]   copia el archivo a la DSM, repartido en los nodos de memoria
+ *   filestore <conf> <nodo> leer    <nombre> [salida]   lo lee de vuelta por la red, verifica el CRC32 y lo escribe
+ *   filestore <conf> <nodo> borrar  <nombre>            libera su memoria en los nodos
+ *   filestore <conf> <nodo> lista                       muestra los archivos guardados
+ *
+ * El archivo se parte en bloques de 16 MiB; cada bloque es una asignación propia en el siguiente nodo de memoria
+ * (por turnos), y un índice guarda tamaño, CRC32 y número de bloques. Al terminar 'guardar', el monitor devuelve las
+ * páginas a sus nodos hogar (PAGE_WRITEBACK), así que el archivo sigue en la memoria distribuida aunque el programa
+ * termine; 'leer' lo trae otra vez por la red en una ejecución posterior. */
+#include "monitor.h"
+#include <stdint.h>
+
+#define BLKBYTES (16u << 20)
+#define IOBUF    (1u << 20)
+#define MAGIC    0xF11E5707ull
+typedef struct { uint64_t magic, size; uint32_t crc, nblk, blkbytes, pad; char name[16]; } index_t;
+
 static uint32_t crc32u(uint32_t crc, const uint8_t *p, size_t n) {
     static uint32_t tab[256]; static int init;
     if (!init) { for (uint32_t i = 0; i < 256; i++) { uint32_t c = i; for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1; tab[i] = c; } init = 1; }
     crc = ~crc; while (n--) crc = tab[(crc ^ *p++) & 0xFF] ^ (crc >> 8); return ~crc;
 }
-typedef struct { uint64_t magic, size; uint32_t crc, pad; } hdr_t;
-#define BLK (1 << 20)
+static void tag_index(char *t, const char *name) { snprintf(t, DSM_TAG_LEN, "f:%.12s", name); }
+static void tag_block(char *t, const char *name, uint32_t i) { snprintf(t, DSM_TAG_LEN, "f:%.12s.%hu", name, (unsigned short)i); }   /* nombre: 12 caracteres significativos */
+static const char *base_name(const char *path) { const char *s = strrchr(path, '/'); return s ? s + 1 : path; }
+
+static int guardar(const char *path, const char *name) {
+    FILE *f = fopen(path, "rb"); CHECK(f, "no se puede abrir %s", path);
+    fseek(f, 0, SEEK_END); uint64_t size = ftell(f); fseek(f, 0, SEEK_SET);
+    char t[DSM_TAG_LEN]; tag_index(t, name);
+    CHECK(!dsm_find(t, NULL), "ya hay un archivo llamado '%s' en la DSM (bórrelo primero: borrar %s)", name, name);
+    uint32_t nblk = (uint32_t)((size + BLKBYTES - 1) / BLKBYTES); if (!nblk) nblk = 1;
+    fprintf(stderr, "Guardando '%s' (%.1f MiB) en %u bloque(s):\n", name, size / 1048576.0, nblk);
+    index_t *ix = mon_alloc(sizeof(index_t), t);
+    uint8_t *buf = malloc(IOBUF); uint32_t crc = 0; double t0 = mon_now();
+    for (uint32_t b = 0; b < nblk; b++) {
+        uint64_t off0 = (uint64_t)b * BLKBYTES, len = size - off0 < BLKBYTES ? size - off0 : BLKBYTES;
+        tag_block(t, name, b); uint8_t *m = mon_alloc(len ? len : 1, t);
+        for (uint64_t o = 0; o < len; o += IOBUF) {
+            size_t n = len - o < IOBUF ? len - o : IOBUF;
+            CHECK(fread(buf, 1, n, f) == n, "lectura de %s", path);
+            dsm_err_t e = dsm_write(m + o, buf, n); CHECK(e == 0, "dsm_write: %s", dsm_strerror(e));
+            crc = crc32u(crc, buf, n);
+        }
+    }
+    fclose(f); free(buf);
+    index_t h = {MAGIC, size, crc, nblk, BLKBYTES, 0, {0}}; strncpy(h.name, name, sizeof h.name - 1);
+    CHECK(dsm_write(ix, &h, sizeof h) == 0, "dsm_write índice");
+    double dt = mon_now() - t0;
+    fprintf(stderr, "PASS guardado '%s': %lu bytes, crc32=%08x, %.2f s (%.1f MiB/s). Queda en los nodos de memoria hasta 'borrar'.\n",
+            name, (unsigned long)size, crc, dt, size / 1048576.0 / dt);
+    return 0;
+}
+static int leer(const char *name, const char *out_path) {
+    char t[DSM_TAG_LEN]; tag_index(t, name);
+    index_t *ix = dsm_find(t, NULL); CHECK(ix, "no hay ningún archivo '%s' en la DSM", name);
+    index_t h; CHECK(dsm_read(&h, ix, sizeof h) == 0 && h.magic == MAGIC, "índice inválido");
+    fprintf(stderr, "Leyendo '%s' (%.1f MiB, %u bloque(s)) desde los nodos de memoria:\n", name, h.size / 1048576.0, h.nblk);
+    FILE *out = out_path ? fopen(out_path, "wb") : NULL; CHECK(!out_path || out, "no se puede crear %s", out_path);
+    uint8_t *buf = malloc(IOBUF); uint32_t crc = 0; double t0 = mon_now();
+    for (uint32_t b = 0; b < h.nblk; b++) {
+        uint64_t off0 = (uint64_t)b * h.blkbytes, len = h.size - off0 < h.blkbytes ? h.size - off0 : h.blkbytes;
+        tag_block(t, name, b); uint8_t *m = dsm_find(t, NULL); CHECK(m, "falta el bloque %u", b);
+        fprintf(stderr, "  bloque %-3u %6.1f MiB desde el nodo %d\n", b, len / 1048576.0, dsm_home_of(m));
+        for (uint64_t o = 0; o < len; o += IOBUF) {
+            size_t n = len - o < IOBUF ? len - o : IOBUF;
+            dsm_err_t e = dsm_read(buf, m + o, n); CHECK(e == 0, "dsm_read del bloque %u: %s", b, dsm_strerror(e));
+            crc = crc32u(crc, buf, n); if (out) CHECK(fwrite(buf, 1, n, out) == n, "escritura de %s", out_path);
+        }
+    }
+    if (out) fclose(out);
+    free(buf);
+    double dt = mon_now() - t0; int ok = crc == h.crc;
+    fprintf(stderr, "%s leído '%s': %lu bytes por la red, crc32=%08x (esperado %08x), %.2f s (%.1f MiB/s)%s%s\n", ok ? "PASS" : "FAIL",
+            name, (unsigned long)h.size, crc, h.crc, dt, h.size / 1048576.0 / dt, out ? "; copia en " : "", out ? out_path : "");
+    return ok ? 0 : 1;
+}
+static int borrar(const char *name) {
+    char t[DSM_TAG_LEN]; tag_index(t, name);
+    index_t *ix = dsm_find(t, NULL); CHECK(ix, "no hay ningún archivo '%s' en la DSM", name);
+    index_t h; CHECK(dsm_read(&h, ix, sizeof h) == 0 && h.magic == MAGIC, "índice inválido");
+    for (uint32_t b = 0; b < h.nblk; b++) { tag_block(t, name, b); void *m = dsm_find(t, NULL); if (m) dsm_free(m); }
+    dsm_free(ix);
+    fprintf(stderr, "PASS borrado '%s' (%.1f MiB liberados en los nodos de memoria)\n", name, h.size / 1048576.0);
+    return 0;
+}
 int main(int argc, char **argv) {
-    if (argc < 4) { fprintf(stderr, "uso: filestore conf nodo entrada [salida]\n"); return 2; }
-    me = atoi(argv[2]); dsm_options_t o = {.verbose = 1, .max_app_threads = 16};
-    CHECK(dsm_init(argv[1], me, &o) == 0, "dsm_init"); nn = dsm_node_count(); CHECK(dsm_wait_nodes(nn - 1, 300000) == 0, "no se conectaron todos");
-    uint8_t *buf = malloc(BLK); int ok = 1; double t0 = now();
-    if (me == 0) {
-        FILE *f = fopen(argv[3], "rb"); CHECK(f, "no se puede abrir %s", argv[3]);
-        fseek(f, 0, SEEK_END); uint64_t size = ftell(f); fseek(f, 0, SEEK_SET);
-        uint8_t *m = dsm_alloc(size + sizeof(hdr_t), "archivo"); CHECK(m, "dsm_alloc(%lu): %s", (unsigned long)size, dsm_strerror(dsm_errno()));
-        uint32_t crc = 0; uint64_t off = 0; size_t n;
-        while ((n = fread(buf, 1, BLK, f)) > 0) { CHECK(dsm_write(m + sizeof(hdr_t) + off, buf, n) == 0, "dsm_write"); crc = crc32u(crc, buf, n); off += n; }
-        fclose(f); hdr_t h = {0xF11E5707ull, size, crc, 0}; CHECK(dsm_write(m, &h, sizeof h) == 0, "dsm_write cabecera");
-        fprintf(stderr, "nodo 0: archivo de %lu bytes (%.1f MiB) guardado en la DSM, crc32=%08x, %.2f s\n", (unsigned long)size, size / 1048576.0, crc, now() - t0);
-    }
-    BAR(1);
-    if (me != 0) {
-        size_t sz; uint8_t *m = dsm_find("archivo", &sz); CHECK(m, "dsm_find(archivo)");
-        hdr_t h; CHECK(dsm_read(&h, m, sizeof h) == 0 && h.magic == 0xF11E5707ull, "cabecera inválida");
-        FILE *out = argc > 4 ? fopen(argv[4], "wb") : NULL; uint32_t crc = 0;
-        for (uint64_t off = 0; off < h.size; off += BLK) { size_t n = h.size - off < BLK ? h.size - off : BLK; CHECK(dsm_read(buf, m + sizeof(hdr_t) + off, n) == 0, "dsm_read en %lu", (unsigned long)off); crc = crc32u(crc, buf, n); if (out) fwrite(buf, 1, n, out); }
-        if (out) fclose(out);
-        ok = crc == h.crc; fprintf(stderr, "%s nodo %d: leyó %lu bytes por la red, crc32=%08x (esperado %08x), %.2f s (%.1f MiB/s)\n", ok ? "PASS" : "FAIL", me, (unsigned long)h.size, crc, h.crc, now() - t0, h.size / 1048576.0 / (now() - t0));
-    }
-    BAR(2);
-    dsm_stats_t s; dsm_get_stats(&s);
-    fprintf(stderr, "nodo %d: págs recibidas %lu enviadas %lu; fallas %lu\n", me, s.pages_recv, s.pages_sent, s.read_faults + s.write_faults + s.upgrade_faults);
-    BAR(3); if (me == 0) usleep(300000);
-    dsm_finalize(); return ok ? 0 : 1;
+    if (argc < 4) { fprintf(stderr, "uso: filestore <conf> <nodo> guardar <archivo> [nombre] | leer <nombre> [salida] | borrar <nombre>\n"); return 2; }
+    mon_start(argv[1], atoi(argv[2]), 4);
+    int rc = 2; const char *op = argv[3];
+    if (!strcmp(op, "guardar") && argc > 4) rc = guardar(argv[4], argc > 5 ? argv[5] : base_name(argv[4]));
+    else if (!strcmp(op, "leer") && argc > 4) rc = leer(argv[4], argc > 5 ? argv[5] : NULL);
+    else if (!strcmp(op, "borrar") && argc > 4) rc = borrar(argv[4]);
+    else fprintf(stderr, "operación inválida: %s\n", op);
+    mon_stats();
+    dsm_finalize(); return rc;
 }

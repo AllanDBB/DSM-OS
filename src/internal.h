@@ -63,7 +63,7 @@ extern sem_t pager_sem;
 int  wire_send(int fd, const msg_hdr_t *h, const void *pl, uint32_t len);
 msg_t *wire_recv(int fd);
 int  net_connect(uint32_t ip4, uint16_t port, int timeout_ms);
-void net_spawn_reader(int fd, int kind);
+void net_spawn_reader(int fd, int kind, int out);
 void dsm_set_errno(dsm_err_t e);
 
 /* member.c */
@@ -71,7 +71,8 @@ int  member_init(void); int  member_start(void); void member_stop(void);
 void member_on_hello(int fd, msg_t *m);
 void member_on_hb(msg_t *m);
 void member_on_goodbye(int src);
-void peer_conn_lost(int node);
+void member_tx_closed(int node, int fd);
+void member_rx_closed(int node, int fd);
 int  peer_state(int n);
 
 /* pager.c / coherence.c */
@@ -84,7 +85,8 @@ int64_t coh_next_due_ns(void);
 int  alloc_handle_msg(msg_t *m);
 void pager_flush(void);                              /* devuelve al hogar las páginas M al terminar */
 bool node_alive(int n);
-void member_notify_down(int node);
+void member_notify_down(int node, int crashed);
+void alloc_drop_owner(int node);            /* con G.big: libera las asignaciones de un proceso que cayó */
 
 /* sync.c: candados y barreras (el administrador de cada objeto es id % n_nodes) */
 void sync_handle_msg(msg_t *m);

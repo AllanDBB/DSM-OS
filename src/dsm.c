@@ -71,6 +71,22 @@ static int free_extent_locked(uint64_t gpn, uint32_t expect_seq, alloc_info_t *i
     if (info) { info->alloc_id = e->alloc_id; info->total_pages = e->total_pages; info->ext_pages = n; info->first_seq = e->first_seq; }
     memset(e, 0, sizeof *e); return 0;
 }
+/* el proceso creador cayó sin despedirse: sus asignaciones alojadas aquí se liberan (si terminó con GOODBYE, quedan
+ * hasta un dsm_free explícito: así un archivo guardado sobrevive al programa que lo guardó) */
+void alloc_drop_owner(int node) {
+    uint32_t n = 0, pages = 0;
+    for (uint32_t i = 0; i < G.cfg.max_allocs; i++) {
+        alloc_entry_t *e = &G.allocs[i];
+        if (e->npages && e->owner_node == node) { uint32_t np = e->npages; if (!free_extent_locked(e->start_gpn, e->first_seq, NULL)) { n++; pages += np; } }
+    }
+    if (n) LOG(1, "liberados %u tramos (%u páginas) del proceso del nodo %d, que cayó sin despedirse", n, pages, node);
+}
+int dsm_home_of(const void *p) {
+    if (!G.inited) return -1;
+    uint64_t a = (uint64_t)(uintptr_t)p;
+    if (a < G.cfg.gas_base || a >= G.cfg.gas_base + G.gas_bytes) return -1;
+    return (int)(((a - G.cfg.gas_base) / G.P) / G.S);
+}
 static int find_local(const char *tag, alloc_info_t *info, uint64_t *gpn) {
     for (uint32_t i = 0; i < G.cfg.max_allocs; i++) {
         alloc_entry_t *e = &G.allocs[i];

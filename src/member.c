@@ -4,6 +4,7 @@
 
 static pthread_t conn_t_, hb_t_;
 static int hb_fd[DSM_MAX_NODES];
+static uint32_t said_goodbye[DSM_MAX_NODES];   /* incarnation de cada nodo que se despidió con GOODBYE */
 
 static void hello_hton(hello_t *h) {
     h->proto_ver = htons(h->proto_ver); h->incarnation = htonl(h->incarnation); h->cfg_crc = htonl(h->cfg_crc);
@@ -22,8 +23,9 @@ static void hello_fill(hello_t *h) {
     hello_hton(h);
 }
 
-void member_notify_down(int node) {
-    msg_t *m = calloc(1, sizeof *m); m->h.type = M_NODE_DOWN; m->h.src = node; m->h.dst = G.self; inbound_push(m);
+/* crashed = 1: cayó sin despedirse (DOWN o reinició); 0: salió con GOODBYE */
+void member_notify_down(int node, int crashed) {
+    msg_t *m = calloc(1, sizeof *m); m->h.type = M_NODE_DOWN; m->h.src = node; m->h.dst = G.self; m->h.status = (int16_t)crashed; inbound_push(m);
 }
 int peer_state(int n) { pthread_mutex_lock(&G.peer_mu); int s = G.peers[n].state; pthread_mutex_unlock(&G.peer_mu); return s; }
 
@@ -31,7 +33,7 @@ static void set_state(int n, int st, const char *why) {          /* con peer_mu 
     if (G.peers[n].state != st) {
         static const char *nm[] = {"OFFLINE", "JOINING", "ONLINE", "SUSPECT", "DOWN"};
         LOG(1, "nodo %d: %s -> %s (%s)", n, nm[G.peers[n].state], nm[st], why); G.peers[n].state = st;
-        if (st == ND_DOWN || st == ND_OFFLINE) member_notify_down(n); }       /* el pager libera lo que dependía de ese nodo */
+        if (st == ND_DOWN || st == ND_OFFLINE) member_notify_down(n, st == ND_DOWN && said_goodbye[n] != G.peers[n].incarnation); }       /* el pager libera lo que dependía de ese nodo */
 }
 
 /* ONLINE exige ambas direcciones: HELLO recibido (bit 1) y canal de salida listo (bit 2) */
@@ -39,6 +41,13 @@ static void update_state(int n, const char *why) {            /* con peer_mu tom
     node_info_t *p = &G.peers[n];
     if ((p->rsvd & 3) == 3) set_state(n, ND_ONLINE, why);
     else if (p->state == ND_OFFLINE || p->state == ND_DOWN) { if (p->rsvd & 3) set_state(n, ND_JOINING, why); }
+}
+
+/* Canales de datos. Cada socket lo cierra solo su hilo lector; los demás solo hacen shutdown().
+   tx_owner: socket de salida que hoy cuenta para el bit 2; rx_fd: socket entrante que trajo el HELLO (bit 1). */
+static int tx_owner[DSM_MAX_NODES], rx_fd[DSM_MAX_NODES];
+static void drop_tx_locked(int j) {                              /* con tx_mu[j] tomado */
+    if (G.peers[j].fd_tx >= 0) { shutdown(G.peers[j].fd_tx, SHUT_RDWR); G.peers[j].fd_tx = -1; }
 }
 
 void member_on_hello(int fd, msg_t *m) {
@@ -55,9 +64,19 @@ void member_on_hello(int fd, msg_t *m) {
     }
     pthread_mutex_lock(&G.peer_mu);
     node_info_t *p = &G.peers[src];
-    if (p->incarnation && p->incarnation != h.incarnation) LOG(1, "nodo %d reinició (incarnation %u -> %u)", src, p->incarnation, h.incarnation);
+    if (p->incarnation && p->incarnation != h.incarnation) {
+        LOG(1, "nodo %d reinició (incarnation %u -> %u)", src, p->incarnation, h.incarnation);
+        /* un proceso nuevo con el mismo número: lo que se sabía del anterior ya no vale (si no se despidió, se limpia como caída) */
+        if (p->state != ND_OFFLINE && p->state != ND_DOWN && said_goodbye[src] != p->incarnation)
+            set_state(src, ND_DOWN, "proceso nuevo sin despedida del anterior");
+        p->rsvd &= ~1u; rx_fd[src] = -1;                         /* el canal entrante del proceso viejo ya no cuenta */
+        if (m->h.type == M_HELLO) {                              /* nuestro canal de salida apuntaba al proceso viejo: se rehace */
+            p->rsvd &= ~2u;
+            pthread_mutex_lock(&G.tx_mu[src]); drop_tx_locked(src); tx_owner[src] = -1; pthread_mutex_unlock(&G.tx_mu[src]);
+        }
+    }
     p->incarnation = h.incarnation; p->mem_pages = h.mem_pages; p->free_pages = h.free_pages; p->pid = h.pid;
-    p->last_hb_ms = now_ms(); if (m->h.type == M_HELLO) p->rsvd |= 1;
+    p->last_hb_ms = now_ms(); if (m->h.type == M_HELLO) { p->rsvd |= 1; rx_fd[src] = fd; }
     update_state(src, m->h.type == M_HELLO ? "HELLO" : "HELLO_ACK");
     pthread_mutex_unlock(&G.peer_mu);
     if (m->h.type == M_HELLO) {                                  /* HELLO_ACK por el mismo socket */
@@ -74,26 +93,37 @@ void member_on_hb(msg_t *m) {
     pthread_mutex_lock(&G.peer_mu); node_info_t *p = &G.peers[src];
     if (p->state != ND_DOWN && p->state != ND_OFFLINE) {
         p->last_hb_ms = now_ms(); p->last_hb_seq = ntohl(h.seq); p->free_pages = ntohl(h.free_pages); p->resident_pages = ntohl(h.resident_pages);
-        if (p->state == ND_SUSPECT) set_state(src, ND_ONLINE, "heartbeat recuperado");
+        if (p->state == ND_SUSPECT && (p->rsvd & 3) == 3) set_state(src, ND_ONLINE, "heartbeat recuperado");
     }
     pthread_mutex_unlock(&G.peer_mu);
 }
 
 void member_on_goodbye(int src) {
     LOG(1, "nodo %d anuncia GOODBYE", src);
-    pthread_mutex_lock(&G.peer_mu); G.peers[src].rsvd = 0; set_state(src, ND_OFFLINE, "GOODBYE"); pthread_mutex_unlock(&G.peer_mu);
-    pthread_mutex_lock(&G.tx_mu[src]);
-    if (G.peers[src].fd_tx >= 0) { shutdown(G.peers[src].fd_tx, SHUT_RDWR); close(G.peers[src].fd_tx); G.peers[src].fd_tx = -1; }
-    pthread_mutex_unlock(&G.tx_mu[src]);
+    pthread_mutex_lock(&G.peer_mu); said_goodbye[src] = G.peers[src].incarnation; rx_fd[src] = -1;
+    G.peers[src].rsvd = 0; set_state(src, ND_OFFLINE, "GOODBYE");
+    pthread_mutex_lock(&G.tx_mu[src]); drop_tx_locked(src); tx_owner[src] = -1; pthread_mutex_unlock(&G.tx_mu[src]);
+    pthread_mutex_unlock(&G.peer_mu);
 }
 
-void peer_conn_lost(int node) {
-    pthread_mutex_lock(&G.peer_mu); G.peers[node].rsvd = 0;
-    if (G.peers[node].state == ND_ONLINE) set_state(node, ND_SUSPECT, "conexión de datos perdida");
-    pthread_mutex_unlock(&G.peer_mu);
+void member_tx_closed(int node, int fd) {        /* se cerró un canal de salida (lo llama su hilo lector) */
     pthread_mutex_lock(&G.tx_mu[node]);
-    if (G.peers[node].fd_tx >= 0) { shutdown(G.peers[node].fd_tx, SHUT_RDWR); close(G.peers[node].fd_tx); G.peers[node].fd_tx = -1; }
+    if (G.peers[node].fd_tx == fd) G.peers[node].fd_tx = -1;
+    int mine = tx_owner[node] == fd; if (mine) tx_owner[node] = -1;
     pthread_mutex_unlock(&G.tx_mu[node]);
+    if (!mine || !G.running) return;
+    pthread_mutex_lock(&G.peer_mu); G.peers[node].rsvd &= ~2u;
+    if (G.peers[node].state == ND_ONLINE) set_state(node, ND_SUSPECT, "canal de salida cerrado");
+    pthread_mutex_unlock(&G.peer_mu);
+}
+
+void member_rx_closed(int node, int fd) {        /* se cerró el canal entrante que trajo el HELLO */
+    pthread_mutex_lock(&G.peer_mu);
+    if (rx_fd[node] == fd) {
+        rx_fd[node] = -1; G.peers[node].rsvd &= ~1u;
+        if (G.running && G.peers[node].state == ND_ONLINE) set_state(node, ND_SUSPECT, "conexión de datos perdida");
+    }
+    pthread_mutex_unlock(&G.peer_mu);
 }
 
 static void sleep_ms(int ms) { struct timespec t = {ms / 1000, (ms % 1000) * 1000000L}; nanosleep(&t, NULL); }
@@ -110,9 +140,10 @@ static void *connector_thread(void *arg) {
             hello_t h; hello_fill(&h);
             msg_hdr_t hh = {.magic = DSM_PROTO_MAGIC, .version = DSM_PROTO_VER, .type = M_HELLO, .src = G.self, .dst = j, .length = sizeof h};
             if (wire_send(fd, &hh, &h, sizeof h)) { close(fd); continue; }
-            pthread_mutex_lock(&G.tx_mu[j]); G.peers[j].fd_tx = fd; pthread_mutex_unlock(&G.tx_mu[j]);
-            pthread_mutex_lock(&G.peer_mu); G.peers[j].rsvd |= 2; update_state(j, "canal de salida listo"); pthread_mutex_unlock(&G.peer_mu);
-            net_spawn_reader(fd, 0);       /* recibe HELLO_ACK / ERROR por el mismo socket */
+            pthread_mutex_lock(&G.peer_mu);
+            pthread_mutex_lock(&G.tx_mu[j]); G.peers[j].fd_tx = fd; tx_owner[j] = fd; pthread_mutex_unlock(&G.tx_mu[j]);
+            G.peers[j].rsvd |= 2; update_state(j, "canal de salida listo"); pthread_mutex_unlock(&G.peer_mu);
+            net_spawn_reader(fd, 0, (int)j);   /* recibe HELLO_ACK / ERROR por el mismo socket; es quien lo cierra */
         }
         sleep_ms(G.cfg.rejoin_retry_ms);
     }
@@ -150,7 +181,7 @@ static void *hb_thread(void *arg) {
         }
         pthread_mutex_unlock(&G.peer_mu);
         for (uint32_t j = 0; j < G.cfg.n_nodes; j++)     /* nodo DOWN: se cierra el canal de datos para reintentar luego */
-            if ((int)j != G.self && peer_state(j) == ND_DOWN) { pthread_mutex_lock(&G.tx_mu[j]); if (G.peers[j].fd_tx >= 0) { shutdown(G.peers[j].fd_tx, SHUT_RDWR); close(G.peers[j].fd_tx); G.peers[j].fd_tx = -1; } pthread_mutex_unlock(&G.tx_mu[j]); }
+            if ((int)j != G.self && peer_state(j) == ND_DOWN) { pthread_mutex_lock(&G.tx_mu[j]); drop_tx_locked(j); pthread_mutex_unlock(&G.tx_mu[j]); }
         sleep_ms(G.cfg.hb_interval_ms);
     }
     return NULL;
@@ -159,7 +190,7 @@ static void *hb_thread(void *arg) {
 int member_init(void) {            /* antes de net_start: los hilos de red ya pueden recibir HELLO */
     pthread_mutex_init(&G.peer_mu, NULL);
     for (int i = 0; i < DSM_MAX_NODES; i++) {
-        pthread_mutex_init(&G.tx_mu[i], NULL); hb_fd[i] = -1;
+        pthread_mutex_init(&G.tx_mu[i], NULL); hb_fd[i] = -1; tx_owner[i] = rx_fd[i] = -1;
         node_info_t *p = &G.peers[i]; memset(p, 0, sizeof *p); p->node_id = i; p->fd_tx = -1; p->fd_hb_tx = -1; p->state = ND_OFFLINE;
         p->ip4 = G.cfg.nodes[i].ip4; p->port_data = cfg_port(&G.cfg, 0, i); p->port_hb = cfg_port(&G.cfg, 1, i);
         p->port_ctl = cfg_port(&G.cfg, 2, i); p->port_http = cfg_port(&G.cfg, 3, i);
@@ -178,6 +209,6 @@ void member_stop(void) {
     G.running = 0; pthread_join(conn_t_, NULL); pthread_join(hb_t_, NULL);
     for (uint32_t j = 0; j < G.cfg.n_nodes; j++) {
         if (hb_fd[j] >= 0) close(hb_fd[j]);
-        pthread_mutex_lock(&G.tx_mu[j]); if (G.peers[j].fd_tx >= 0) { shutdown(G.peers[j].fd_tx, SHUT_RDWR); close(G.peers[j].fd_tx); G.peers[j].fd_tx = -1; } pthread_mutex_unlock(&G.tx_mu[j]);
+        pthread_mutex_lock(&G.tx_mu[j]); drop_tx_locked(j); pthread_mutex_unlock(&G.tx_mu[j]);
     }
 }
