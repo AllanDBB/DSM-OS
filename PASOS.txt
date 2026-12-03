@@ -6,7 +6,7 @@
 COMO FUNCIONA
   - El NODO 0 es el MONITOR: ahi se corren las aplicaciones (con hilos)
     y se ve el panel con toda la informacion de los nodos.
-  - Los NODOS 1..5 son NODOS DE MEMORIA: solo aportan su memoria.
+  - Los NODOS 1, 2, 3... (todas menos la 0) son NODOS DE MEMORIA: solo aportan su memoria.
     Se encienden UNA vez con "./lab.sh memoria" y quedan encendidos.
     No hay que escribir nada mas en ellos.
 
@@ -43,8 +43,10 @@ nano lab.conf
    3 = 10.0.0.24
    4 = 10.0.0.25
    5 = 10.0.0.26
+   ...
+   19 = 10.0.0.40
 
-   Solo las que van a participar (si son 5, borrar la linea 5).
+   Solo las que van a participar (una linea por computadora, hasta 20: 0 a 19, sin saltarse numeros).
    Guardar: Ctrl+O, Enter. Salir: Ctrl+X.
 
 -> Copiar ESE lab.conf a la USB:
@@ -70,7 +72,7 @@ cd ~/dsm
 
 
 ---------------------------------------------------------------------
- PASO 4. Encender los nodos de memoria (en los NODOS 1..5)
+ PASO 4. Encender los nodos de memoria (en los NODOS 1, 2, 3... (todas menos la 0))
 ---------------------------------------------------------------------
 
 ./lab.sh memoria
@@ -89,7 +91,7 @@ Terminal 1 - panel en vivo (toda la info de los nodos):
 
 ./lab.sh panel
 
-  Muestra cada nodo: programa, CONEX (5/5 = ve a todos), memoria
+  Muestra cada nodo: programa, CONEX (19/19 = ve a todos, con 20 PCs), memoria
   usada de su segmento, fallas, paginas enviadas/recibidas, latencia,
   y abajo TODO lo guardado en la DSM (etiqueta, nodo hogar, tamano).
 
@@ -157,8 +159,8 @@ CONF=lab2.conf ./lab.sh mm          <- en el nodo 0, terminal 2
    -> no se corrio "./lab.sh memoria" en los demas, o no se ven.
       Probar la red:   ping 10.0.0.22
 
-En el panel un nodo sale "no responde" o CONEX menor a 5/5
-   -> firewall:   sudo ufw allow 28200:28239/tcp
+En el panel un nodo sale "no responde" o CONEX incompleto
+   -> firewall:   sudo ufw allow 28200:28299/tcp
 
 "se rechaza al nodo ... crc"
    -> lab.conf distinto en esa computadora. Copiarlo otra vez (PASO 2).
@@ -178,5 +180,5 @@ No hay gcc y no hay contrasena de administrador
 Todas las pruebas automaticas en una sola computadora (~5 min):
    make test
 
-Puertos usados: TCP 28200-28239 (rango asignado 28200-28299).
+Puertos usados: TCP 28200-28299 (rango asignado 28200-28299).
 Mas detalle: INSTALACION.md, README.md y docs/informe_final.pdf

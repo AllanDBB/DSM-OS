@@ -16,7 +16,7 @@ quedan encendidas y solo aportan memoria (son el hogar de las páginas de su seg
 datos en los segmentos de los nodos de memoria, así que cada acceso es una falla de página resuelta por la red (MSI).
 Edite `lab.conf` (mismo archivo en todas): IP reales en `[nodes]`, `port_base = 28200`.
 
-    ./apps/memnode  lab.conf K               # en cada nodo de memoria K = 1..5  (o: ./lab.sh memoria)
+    ./apps/memnode  lab.conf K               # en cada nodo de memoria K = 1, 2, ...  (o: ./lab.sh memoria)
     ./tools/dsmctl -c lab.conf panel         # en el monitor: panel en vivo de todos los nodos (./lab.sh panel)
     ./apps/mm       lab.conf 0 1024 4        # en el monitor: matrices N=1024 con 4 hilos      (./lab.sh mm)
     ./apps/sortdsm  lab.conf 0 20000000 4    # ordenamiento de 20 M enteros con 4 hilos         (./lab.sh sort)

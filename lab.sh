@@ -7,7 +7,7 @@
 #   ./lab.sh preparar            compila, revisa dependencias, firewall y lab.conf (en CADA computadora)
 #   ./lab.sh id                  número de nodo de esta computadora (según su IP y [nodes] de lab.conf)
 #
-#   EN CADA NODO DE MEMORIA (nodos 1..5):
+#   EN CADA NODO DE MEMORIA (todas menos la 0):
 #   ./lab.sh memoria             enciende el nodo de memoria y lo deja corriendo (Ctrl+C para apagarlo)
 #
 #   EN EL MONITOR (nodo 0):

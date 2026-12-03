@@ -16,7 +16,7 @@ Todo corre en **Linux** (x86-64 o ARM64). macOS no sirve directo: en una Mac use
 
 ## Mañana en el laboratorio
 
-### 1. En CADA computadora (6 veces)
+### 1. En CADA computadora (en todas)
 
 ```
 tar xzf dsm-final.tar.gz
@@ -49,7 +49,7 @@ En **una** computadora, abrir `lab.conf` (`nano lab.conf`) y en `[nodes]` poner 
 5 = 10.0.0.26
 ```
 
-- Solo las computadoras que van a participar. Si son 5, borrar la línea `5 = ...`.
+- Solo las computadoras que van a participar. Hasta 20 computadoras (0 a 19, sin saltarse números).
 - Números del 0 en adelante, sin saltarse ninguno.
 
 Copiar **ese mismo** `lab.conf` a la carpeta `dsm` de las demás (USB). No editarlo a mano en cada una.
@@ -63,7 +63,7 @@ Copiar **ese mismo** `lab.conf` a la carpeta `dsm` de las demás (USB). No edita
 Revisar que diga `NODO 0: el MONITOR` o `NODO n: nodo de MEMORIA`, y que la **huella de lab.conf** sea la misma en
 todas (si una difiere, copiar de nuevo el archivo).
 
-### 4. Encender los nodos de memoria (nodos 1 a 5)
+### 4. Encender los nodos de memoria (todas menos la 0)
 
 ```
 ./lab.sh memoria
@@ -112,7 +112,7 @@ con los demás (aviso "el nodo N no está en línea").
 | `no está en [nodes]` | la IP de esa computadora no está en `lab.conf` | revisar `hostname -I`; o forzar: `NODO=3 ./lab.sh memoria` |
 | `las aplicaciones se corren solo en el MONITOR` | esa computadora no es el nodo 0 | ahí va `./lab.sh memoria` |
 | `ningún nodo de memoria en línea` | no se corrió `./lab.sh memoria` o no se ven en la red | encenderlos; `ping <ip>`; revisar firewall |
-| en el panel un nodo `no responde` o CONEX incompleto | firewall o IP equivocada | `sudo ufw allow 28200:28239/tcp`; probar `ping <ip>` |
+| en el panel un nodo `no responde` o CONEX incompleto | firewall o IP equivocada | `sudo ufw allow 28200:28299/tcp`; probar `ping <ip>` |
 | `se rechaza al nodo N ... crc` | `lab.conf` distinto en esa computadora | copiar de nuevo el mismo archivo (comparar huella) |
 | `no se puede escuchar ... Address already in use` | quedó un programa viejo corriendo | `pkill -f apps/` y volver a intentar |
 | `DSM: acceso a memoria compartida fallido` | un nodo de memoria se cayó a media ejecución | volver a correr la app en el monitor |
@@ -122,7 +122,7 @@ con los demás (aviso "el nodo N no está en línea").
 
 ## Detalles útiles
 
-- Puertos usados: TCP 28200–28239 (rango asignado: 28200–28299).
+- Puertos usados: TCP 28200–28299 (rango asignado: 28200–28299).
 - `make test` corre todas las pruebas automáticas en una sola máquina (~5 min).
 - Programa propio con la API: `gcc -O2 -Iinclude mi_programa.c libdsm.a -lpthread -o mi_programa`.
 - Más detalle: `README.md` y `docs/informe_final.pdf`.
