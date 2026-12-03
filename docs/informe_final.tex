@@ -36,14 +36,14 @@
 \vspace{2pt}{\large Informe técnico final\par}\vspace{3pt}
 IC-6600 Principios de Sistemas Operativos · ITCR · II-2026 · Prof. M.Sc. Esteban Arias-Méndez\\
 Allan David Bolaños Barrientos (carné 2024145458) · puertos asignados 28200--28299\\
-Fecha: 27 de noviembre de 2026\vspace{4pt}
+Fecha: 2 de diciembre de 2026\vspace{4pt}
 \end{center}
 \begin{abstract}
 \noindent\small Implementación en C sobre Linux de una memoria compartida distribuida de espacio de usuario: los procesos de
 varios computadores ven una ventana de direcciones común y la biblioteca mantiene la coherencia por páginas con el protocolo
-MSI, usando \cx{mmap}, \cx{mprotect}, \cx{SIGSEGV}, TCP, hilos POSIX y semáforos. Este informe describe los módulos, el
+MSI, usando \cx{mmap}, \cx{mprotect}, \cx{SIGSEGV}, TCP, hilos POSIX y semáforos. Un computador (el \emph{monitor}) ejecuta la aplicación con varios hilos y los demás, encendidos de forma permanente, solo aportan memoria. Este informe describe los módulos, el
 protocolo, la concurrencia entre señales y sockets, el manejo de interbloqueos y de fallas, la API, las aplicaciones de
-validación, las pruebas y un manual de usuario. El código son unas 2\,300 líneas de C (1\,800 de biblioteca y herramientas).
+validación, las pruebas y un manual de usuario. El código son unas 2\,800 líneas de C (2\,100 de biblioteca y herramientas).
 \end{abstract}\vspace{4pt}]
 
 \section{Visión general y decisiones de diseño}
@@ -59,6 +59,13 @@ la biblioteca para instalar y leer datos sin disparar fallas.
 \textbf{Directorio con hogar fijo.} El hogar de cada página guarda su \emph{directorio} (dueño, conjunto de copias, estado,
 versión) y serializa las transacciones sobre ella. No hay administrador central: el reparto por segmentos elimina el cuello de
 botella y hace que el hogar se deduzca de la dirección, sin tabla replicada.
+
+\textbf{Modelo de ejecución: monitor y nodos de memoria.} El nodo 0 es el \emph{monitor}: ejecuta la aplicación, con varios
+hilos, y desde él se ve el estado de todos los nodos (\cx{dsmctl panel}). Los demás nodos corren \cx{memnode}: se encienden
+una vez, quedan encendidos y son el hogar de las páginas de su segmento; no ejecutan código de la aplicación. La aplicación
+reserva sus datos en esos segmentos (\cx{DSM\_PLACE\_NODE}, por turnos), de modo que cada acceso es una falla de página que
+se resuelve por la red; la memoria disponible crece con cada nodo. Es la misma biblioteca y el mismo protocolo para
+cualquier proceso: el monitor solo es el único que corre la aplicación.
 
 \textbf{Un hilo por conexión y un único pager.} Los hilos lectores solo reciben y encolan mensajes; un único hilo
 \emph{pager} procesa la cola y toda la lógica de coherencia, asignación y sincronización. Eso hace innecesarios candados finos
@@ -97,8 +104,12 @@ Módulo & Responsabilidad\\\midrule
 
 \subsection{Estados de un nodo}
 OFFLINE $\to$ JOINING (llegó HELLO \emph{o} el canal de salida está listo) $\to$ ONLINE (ambos); ONLINE $\to$ SUSPECT al perder
-la conexión o dos latidos; SUSPECT $\to$ DOWN a los \cx{hb\_timeout\_ms}, o $\to$ ONLINE si vuelve el latido. HELLO lleva el
+cualquiera de los dos canales o dos latidos; SUSPECT $\to$ DOWN a los \cx{hb\_timeout\_ms}, o $\to$ ONLINE si vuelve el latido. HELLO lleva el
 CRC32 de la configuración y el tamaño de página; si difieren, el nodo remoto recibe \cx{M\_ERROR} y no llega a ONLINE.
+Cada proceso tiene una \emph{incarnation} aleatoria: si llega un HELLO con otra, es un proceso nuevo con el mismo número (p.\,ej. un
+monitor que se vuelve a ejecutar); se rehace el canal de salida hacia él y, si el anterior no se despidió con \cx{GOODBYE}, se
+limpia como caída. Cada socket lo cierra solo su hilo lector (los demás hacen \cx{shutdown}), así un número de descriptor nunca
+se reutiliza mientras alguien lo tiene anotado.
 
 \section{Protocolo de coherencia MSI}
 \begin{figure}[t]
@@ -163,10 +174,13 @@ mismo límite y \cx{dsm\_lock/barrier} usan \cx{sync\_timeout\_ms}. Todas las es
 \textbf{Caída de un nodo.} Al pasar a DOWN/OFFLINE la membresía encola \cx{NODE\_DOWN}; el pager (1) quita al nodo de los
 conjuntos de copias y de \cx{ack\_mask}; (2) marca \cx{LOST} las páginas que solo él tenía modificadas
 (\cx{DSM\_E\_LOST}); (3) si una página SHARED quedó sin copias, el hogar vuelve a ser dueño; (4) falla con \cx{E\_NODE\_DOWN} a quien
-esperaba páginas cuyo hogar cayó; (5) libera sus candados y las barreras con participantes caídos terminan con error.
+esperaba páginas cuyo hogar cayó; (5) libera sus candados y las barreras con participantes caídos terminan con error;
+(6) si el proceso cayó sin despedirse, los nodos de memoria liberan las asignaciones que había creado (un monitor que muere
+con \cx{kill -9} no deja memoria ocupada).
 
 \textbf{Salida ordenada.} \cx{dsm\_finalize} devuelve las páginas M ajenas con \cx{PAGE\_WRITEBACK} y espera su ACK antes de
-anunciar \cx{GOODBYE}.
+anunciar \cx{GOODBYE}. Las asignaciones de un proceso que se despidió se conservan hasta \cx{dsm\_free}: así un archivo
+guardado con \cx{filestore} sigue en los nodos de memoria y otra ejecución del monitor lo lee después.
 
 \section{Uso de semáforos y mutex}
 \begin{center}\tb{
@@ -229,12 +243,15 @@ Códigos: \cx{E\_NO\_MEM}, \cx{E\_INVAL}, \cx{E\_NOT\_ALLOC}, \cx{E\_LOST}, \cx{
 Un acceso directo por puntero a una página perdida o no asignada termina el proceso con un mensaje (no hay forma portable de devolver un error desde la señal); \cx{dsm\_read/write} devuelven el error.
 
 \section{Consultas y herramientas}
-\cx{dsmctl} consulta el puerto de control de un nodo (\cx{-n N}) o de todos (\cx{all}); comandos \cx{nodes}, \cx{stats}, \cx{pages [gpn [n]]}, \cx{allocs}, \cx{ping}:
+\cx{dsmctl} consulta el puerto de control de un nodo (\cx{-n N}) o de todos (\cx{all}); comandos \cx{nodes}, \cx{stats}, \cx{pages [gpn [n]]}, \cx{allocs}, \cx{resumen}, \cx{ping}:
 \begin{itemize}
 \item \cx{nodes}: estado, memoria y páginas libres de cada nodo;
 \item \cx{stats}: fallas L/E, páginas enviadas y recibidas, latencia media y máxima;
 \item \cx{pages}: \emph{tabla de páginas local y global}, con estado local, estado de directorio, dueño, conjunto de copias, versión, id de asignación y orden;
 \item \cx{allocs}: asignaciones por proceso (id, creador \cx{nodo:pid}, etiqueta, tramo, orden).
+\item \cx{panel [s]} (\cx{./lab.sh panel}): desde el monitor, una fila por nodo (programa y pid, conexiones, memoria usada del
+segmento, copias, fallas, páginas enviadas/recibidas, latencia, tiempo activo) y la lista de todo lo guardado en la DSM
+(etiqueta, nodo hogar, tamaño, proceso creador); se refresca cada $s$ segundos.
 \end{itemize}
 Con \cx{http\_enable=1} cada nodo sirve \cx{/}, \cx{/global} y \cx{/node/N} (HTML, se refresca cada 3 s) en el puerto \cx{port\_base+3*max\_nodes+nodo}.
 
@@ -242,13 +259,14 @@ Con \cx{http\_enable=1} cada nodo sirve \cx{/}, \cx{/global} y \cx{/node/N} (HTM
 \begin{center}\tb{
 \begin{tabular}{@{}L{1.5cm}L{6.8cm}@{}}\toprule
 App & Descripción\\\midrule
-\cx{mm} & multiplicación $N\times N$: $A$ en un nodo, $B$ en otro, $C$ donde haya espacio; cada nodo calcula un bloque de filas; verificación exacta por suma y productos punto.\\
-\cx{sortdsm} & mergesort paralelo de $N$ enteros con barreras entre pasadas; verifica orden, suma y XOR.\\
-\cx{filestore} & guarda un archivo grande (95 MiB) repartido entre nodos; otro nodo lo localiza con \cx{dsm\_find} y verifica CRC32.\\\bottomrule
+\cx{memnode} & nodo de memoria: aporta su segmento, sirve páginas, asignaciones, candados y consultas; muestra su estado cada 5 s; Ctrl+C se despide.\\
+\cx{mm} & (monitor) multiplicación $N\times N$ con $T$ hilos; $A$, $B$ y $C$ en tres nodos de memoria distintos; cada hilo calcula un bloque de filas; verificación exacta por suma y productos punto.\\
+\cx{sortdsm} & (monitor) ordenamiento paralelo: $T$ hilos ordenan fragmentos y los mezclan por niveles; arreglos en nodos de memoria; verifica orden, suma y XOR.\\
+\cx{filestore} & (monitor) \cx{guardar}/\cx{leer}/\cx{borrar} un archivo grande en bloques de 16 MiB repartidos por turnos; un índice con tamaño y CRC32 se localiza con \cx{dsm\_find}; persiste entre ejecuciones.\\\bottomrule
 \end{tabular}}\end{center}
 \section{Pruebas y resultados}\label{sec:pruebas}
 \cx{make test} ejecuta \cx{test/run2.sh} y \cx{test/run3.sh} (incluye \cx{t\_review} y la validación de configuración); ambas pasan, tres corridas seguidas tras la revisión final. Mediciones en \emph{loopback} con 2 vCPU
-(\emph{no} muestran aceleración: todos los nodos comparten dos núcleos; faltan las mediciones en el laboratorio).
+(\emph{no} muestran aceleración: todos los nodos comparten dos núcleos; las del laboratorio van al final de la tabla).
 \begin{center}\tb{
 \begin{tabular}{@{}L{3.5cm}L{4.8cm}@{}}\toprule
 Prueba & Resultado\\\midrule
@@ -257,14 +275,20 @@ Ping-pong 300 turnos & correcto\\
 Config. distinta (CRC32) & rechazo, no llega a ONLINE\\
 \cx{kill -9} de un nodo & detectado, página \cx{LOST}, locks liberados\\
 \cx{t\_e3} (locks, barrera, find/free) & 8\,000 exacto; 3\,000 págs. repartidas\\
-\cx{mm} 1024, 2$\times$2 & 0,70 s; verificación exacta\\
-\cx{sortdsm} 8 M, 2$\times$2 / 6 M, 4 nodos & 1,6 s / 2,6 s; correcto\\
-\cx{filestore} 100 MB & guardar 1,3 s; lectura remota 4,0 s; CRC y \cx{cmp} iguales\\
+Monitor + 3 \cx{memnode}: \cx{mm} 512, 4 hilos & exacto; $A,B,C$ en los nodos 1, 2 y 3\\
+\cx{sortdsm} 6 M, 4 hilos & 0,67 s; correcto; panel y HTML lo muestran\\
+\cx{filestore} 40 MB & guardar 1,1 s; leído por \emph{otro} proceso 1,1 s; CRC y \cx{cmp} iguales\\
+\cx{kill -9} del monitor & los nodos liberan lo suyo; el siguiente monitor: PASS\\
+Un \cx{memnode} apagado & aviso; la app sigue con 2 nodos: PASS\\
+Monitor reiniciado 126 veces & 21 rondas guardar/leer/mm/sort/borrar sin fallas\\
 \cx{t\_review} & 200 hilos efímeros con 4 ranuras; 1\,000 candados; 300 barreras\\
 Config. inválida & \cx{[nodes]} con huecos y \cx{max\_msg} pequeño: rechazadas\\
 Nodo colgado (\cx{SIGSTOP}) & DOWN a los 3 s; el hogar recupera la página\\\bottomrule
 \end{tabular}}\end{center}
-Latencia media de falla: 50--240 $\mu$s en loopback. \subsection{Defectos corregidos en la revisión final}
+Latencia media de falla: 50--240 $\mu$s en loopback. En el laboratorio (2 dic., 6 computadoras, versión anterior en la que
+todas ejecutaban la aplicación): \cx{mm} 1024 en 2,69 s con latencia media de 2,1 ms; ordenamiento de 20 M en 72 s; archivo
+de 17 MiB leído por 5 nodos; consultas correctas.
+\subsection{Defectos corregidos en la revisión final}
 \begin{itemize}
 \item \textbf{Arranque:} los hilos de red recibían \cx{HELLO} antes de inicializar la tabla de miembros, que luego se borraba; el nodo podía quedar en JOINING. Ahora la tabla se inicializa antes de abrir sockets (40/40 arranques).
 \item \textbf{Ranuras de falla:} no se reciclaban; un programa que crea y termina hilos agotaba \cx{max\_app\_threads} y abortaba. Ahora se reciclan (la versión anterior falla \cx{t\_review}).
@@ -272,6 +296,7 @@ Latencia media de falla: 50--240 $\mu$s en loopback. \subsection{Defectos correg
 \item \textbf{RPC:} una respuesta que llegaba justo al vencer dejaba el semáforo contado y el siguiente RPC de esa ranura recibía \cx{NULL}. Ahora el semáforo se vacía al liberar la ranura.
 \item \textbf{Concesión tardía:} un \cx{PAGE\_GRANT} que llegaba después de vencer la falla se descartaba, y el hogar creía dueño a un nodo que no lo era (una lectura posterior marcaba la página perdida). Ahora se instala.
 \item \textbf{Orden de mensajes diferidos:} con más de 64 páginas retenidas a la vez se podían procesar mensajes de una página fuera de orden; ahora el recorrido se detiene.
+\item \textbf{Reingreso del monitor:} un nodo de memoria podía reconectarse al proceso del monitor que estaba saliendo, enviarle su HELLO a él y no al proceso nuevo; el nuevo monitor se quedaba esperando (1 de 24 ejecuciones). Ahora cada canal sabe a qué nodo va, se cierra en un solo lugar y una incarnation nueva rehace el canal.
 \item \textbf{Validación:} se rechazan mensajes con origen o destino inválido (antes podían indexar fuera de la tabla de nodos) y configuraciones con ids faltantes o \cx{max\_msg} menor que la página.
 \end{itemize}
 
@@ -279,13 +304,15 @@ Latencia media de falla: 50--240 $\mu$s en loopback. \subsection{Defectos correg
 \textbf{Compilar:} \cx{make} (gcc, pthreads; Linux x86-64). \textbf{Configurar:} copiar \cx{lab.conf} en todos los nodos,
 con las IP en la sección \cx{[nodes]} (mismo archivo en todos; la clave \cx{bind\_addr} y \cx{http\_bind} son locales).
 \begin{lstlisting}
-# En cada computador (id = posicion en [nodes])
-./apps/t_counter lab.conf 0 4 10000000    # y 1, 2...
-./apps/mm lab.conf 0 1024 2               # nodo 0
-./apps/mm lab.conf 1 1024 2               # nodo 1
-./tools/dsmctl -c lab.conf all stats
-./tools/dsmctl -c lab.conf -n 0 pages 0 16
-curl http://127.0.0.1:28224/global   # http_enable=1
+# nodos de memoria (1..5), una vez; quedan encendidos
+./apps/memnode lab.conf K          # o: ./lab.sh memoria
+# monitor (nodo 0)
+./tools/dsmctl -c lab.conf panel   # o: ./lab.sh panel
+./apps/mm lab.conf 0 1024 4        # o: ./lab.sh mm
+./apps/sortdsm lab.conf 0 20000000 4
+./apps/filestore lab.conf 0 guardar video.mp4
+./apps/filestore lab.conf 0 leer video.mp4 copia.mp4
+./tools/dsmctl -c lab.conf -n 1 pages 0 16
 \end{lstlisting}
 \textbf{Usar la API:}
 \begin{lstlisting}
@@ -304,12 +331,12 @@ Todas las claves y sus valores por omisión están comentadas en \cx{dsm.conf}.
 \begin{itemize}
 \item Sin reemplazo de páginas (\cx{cache\_pages} reservado): cada nodo puede retener copias de toda la ventana.
 \item Sin replicación: los datos que solo estaban en un nodo caído se pierden (\cx{LOST}); un nodo caído no reingresa con sus datos.
-\item No implementados los extras: ejecución distribuida de procesos y tolerancia a fallos con redundancia.
+\item No se incluye el extra de tolerancia a fallos con redundancia (replicación).
 \item La lectura secuencial remota está limitada por una falla por página (unos 20 MiB/s); una lectura adelantada sería la mejora principal.
 \item \cx{msg\_crc} no implementado; ARM64 probado en VM.
 \item Las llamadas al sistema que leen o escriben directamente en la DSM (\cx{read(fd, p, n)} con \cx{p} inválida) devuelven \cx{EFAULT} en vez de provocar una falla: use un búfer local con \cx{dsm\_read/dsm\_write}, como \cx{filestore}.
 \item Una aplicación que espera un valor que solo escribiría un nodo caído (p.\,ej. un turno) queda esperando: el DSM detecta la caída, pero la espera es de la aplicación.
-\item Pendiente al cierre: pruebas en computadoras físicas del laboratorio.
+\item Si un nodo de memoria cae, los datos de su segmento se pierden; el monitor sigue con los demás en la siguiente ejecución.
 \end{itemize}
 
 \begin{thebibliography}{9}\footnotesize\setlength{\itemsep}{0pt}

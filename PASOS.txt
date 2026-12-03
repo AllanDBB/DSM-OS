@@ -1,7 +1,14 @@
 =====================================================================
- DSM - PASOS PARA CADA COMPUTADORA DEL LABORATORIO (Linux)
+ DSM - PASOS PARA EL LABORATORIO (Linux)          MODELO MONITOR
  Copiar y pegar los comandos en la terminal, uno por uno.
 =====================================================================
+
+COMO FUNCIONA
+  - El NODO 0 es el MONITOR: ahi se corren las aplicaciones (con hilos)
+    y se ve el panel con toda la informacion de los nodos.
+  - Los NODOS 1..5 son NODOS DE MEMORIA: solo aportan su memoria.
+    Se encienden UNA vez con "./lab.sh memoria" y quedan encendidos.
+    No hay que escribir nada mas en ellos.
 
 En la USB deben ir: dsm-final.tar.gz y este PASOS.txt
 
@@ -28,9 +35,9 @@ hostname -I
 cd ~/dsm
 nano lab.conf
 
--> Bajar hasta [nodes] y poner las IP reales, una por computadora:
+-> Bajar hasta [nodes] y poner las IP reales. La 0 es el MONITOR:
 
-   0 = 10.0.0.21
+   0 = 10.0.0.21      <- monitor (la computadora donde va a presentar)
    1 = 10.0.0.22
    2 = 10.0.0.23
    3 = 10.0.0.24
@@ -56,83 +63,83 @@ cp /media/$USER/*/lab.conf ~/dsm/
 cd ~/dsm
 ./lab.sh preparar
 
--> Al final debe decir:  "Esta computadora es el NODO n"
+-> Debe decir "NODO 0: el MONITOR" o "NODO n: nodo de MEMORIA".
 -> Revisar que la "Huella de lab.conf" sea IGUAL en todas.
    Si una es distinta, repetir la copia del PASO 2 en esa.
 -> Si pide contrasena es para abrir el firewall o instalar gcc.
 
 
 ---------------------------------------------------------------------
- PRUEBA RAPIDA CON SOLO 2 COMPUTADORAS (lab2.conf)
+ PASO 4. Encender los nodos de memoria (en los NODOS 1..5)
 ---------------------------------------------------------------------
 
-En lab2.conf poner las IP de las 2 maquinas (nodo 0 y nodo 1). Luego:
+./lab.sh memoria
 
-CONF=lab2.conf ./lab.sh nodo                <- en las 2 (dejarla abierta)
-CONF=lab2.conf ./lab.sh todos mm            <- en una de las 2, otra terminal
-CONF=lab2.conf ./lab.sh todos sort 5000000
-CONF=lab2.conf ./lab.sh todos basic
-
-
----------------------------------------------------------------------
- PASO 4. Probar la conexion (solo NODO 0 y NODO 1, casi a la vez)
----------------------------------------------------------------------
-
-./lab.sh basic
-
--> Las dos deben terminar con PASS. Si funciona, la red esta bien.
+-> Dice "Nodo de memoria N listo" y cada 5 s muestra su estado
+   (nodos en linea, memoria usada, paginas servidas).
+-> Dejar esa terminal abierta. Ya no se toca esa computadora.
+   (Ctrl+C la apaga.)
 
 
 ---------------------------------------------------------------------
- PASO 5. Demo LANZANDO DESDE UNA SOLA COMPUTADORA (recomendado)
+ PASO 5. En el MONITOR (NODO 0): panel y aplicaciones
 ---------------------------------------------------------------------
 
-En CADA computadora (una vez; dejar esa terminal abierta):
+Terminal 1 - panel en vivo (toda la info de los nodos):
 
-./lab.sh nodo
+./lab.sh panel
 
-Luego, en UNA computadora, en OTRA terminal (Ctrl+Shift+T):
+  Muestra cada nodo: programa, CONEX (5/5 = ve a todos), memoria
+  usada de su segmento, fallas, paginas enviadas/recibidas, latencia,
+  y abajo TODO lo guardado en la DSM (etiqueta, nodo hogar, tamano).
 
-./lab.sh todos mm
-./lab.sh todos sort 5000000
-./lab.sh todos archivo video.mp4     <- el video debe estar en ~/.../dsm del NODO 0
+Terminal 2 (Ctrl+Shift+T) - aplicaciones:
 
-Se ve la salida de las 6 con [nodo N] y al final OK/FALLÓ por nodo.
-Ctrl+C en esa terminal detiene la app en todas.
-Si dice "nodo N NO responde": en esa computadora falta "./lab.sh nodo".
+./lab.sh mm                      <- matrices 1024x1024, 4 hilos
+./lab.sh sort                    <- 20 millones de enteros, 4 hilos
+./lab.sh sort 50000000 4         <- 50 millones
 
+./lab.sh guardar video.mp4       <- archivo grande a la memoria de los nodos
+./lab.sh leer video.mp4 copia.mp4    <- lo trae por la red y verifica CRC32
+./lab.sh borrar video.mp4        <- libera la memoria
 
----------------------------------------------------------------------
- PASO 5b. Demo a mano (alternativa: el mismo comando en las 6)
----------------------------------------------------------------------
+  Cada app imprime en que nodo quedo cada dato ("mm.A en el nodo 1")
+  y termina con PASS. El video sigue guardado aunque el programa
+  termine: se puede leer despues (se ve en el panel).
 
-Multiplicacion de matrices:
-
-./lab.sh mm
-
-Ordenamiento paralelo de 20 millones de numeros:
-
-./lab.sh sort
-
-Archivo grande repartido entre todos:
-
-./lab.sh archivo video.mp4      <- SOLO en el NODO 0 (copiar antes el video a ~/dsm)
-./lab.sh archivo                <- en los demas nodos
+Si falta algun nodo de memoria, el monitor espera 10 s, avisa
+"el nodo N no esta en linea" y sigue con los que hay.
 
 
 ---------------------------------------------------------------------
- PASO 6. Consultas (en cualquier computadora, mientras corre la demo)
+ PASO 6. Mas consultas (desde cualquier computadora)
 ---------------------------------------------------------------------
 
-./lab.sh nodos          <- los 6 deben salir ONLINE
-./lab.sh ctl stats      <- fallas de pagina, paginas enviadas/recibidas
-./lab.sh ctl pages      <- tabla de paginas de todos los nodos
-./lab.sh ctl allocs     <- que proceso tiene que memoria
-./lab.sh web            <- direccion de la pagina web (abrir en el navegador)
+./lab.sh nodos          <- estado de los nodos visto por cada uno
+./lab.sh ctl stats      <- estadisticas detalladas de cada nodo
+./lab.sh ctl pages      <- tabla de paginas de cada nodo
+./lab.sh ctl allocs     <- asignaciones (que proceso tiene que memoria)
+./lab.sh web            <- direcciones de las paginas web de cada nodo
+                           (abrirlas en el navegador del monitor;
+                            /global = todo el sistema)
 
-Demo de caida: mientras corre "./lab.sh sort", cerrar una terminal
-(Ctrl+C). Las demas lo marcan DOWN en unos 5 s y terminan con error
-(es lo esperado: no hay replicacion).
+Demo de caida:
+  - Ctrl+C a la app en el monitor a mitad: los nodos de memoria lo
+    detectan, liberan lo que ese proceso tenia y quedan listos.
+    La siguiente app funciona normal.
+  - Ctrl+C a un nodo de memoria: el panel lo marca "no responde" y
+    la siguiente app sigue con los demas.
+
+
+---------------------------------------------------------------------
+ PRUEBA CON SOLO 2 COMPUTADORAS (lab2.conf)
+---------------------------------------------------------------------
+
+En lab2.conf poner las IP de las 2 maquinas (0 = monitor, 1 = memoria).
+
+CONF=lab2.conf ./lab.sh memoria     <- en el nodo 1
+CONF=lab2.conf ./lab.sh panel       <- en el nodo 0, terminal 1
+CONF=lab2.conf ./lab.sh mm          <- en el nodo 0, terminal 2
 
 
 ---------------------------------------------------------------------
@@ -141,13 +148,16 @@ Demo de caida: mientras corre "./lab.sh sort", cerrar una terminal
 
 "no esta en [nodes]"
    -> la IP de esa computadora no esta en lab.conf. Revisar hostname -I.
-      O forzar el numero a mano:   NODO=3 ./lab.sh mm
+      O forzar el numero a mano:   NODO=3 ./lab.sh memoria
 
-"no se conectaron todos los nodos"
-   -> alguna no arranco a tiempo o no se ve. Arrancar todas en < 5 min.
+"las aplicaciones se corren solo en el MONITOR"
+   -> esa computadora no es el nodo 0. Ahi va "./lab.sh memoria".
+
+"ningun nodo de memoria en linea"
+   -> no se corrio "./lab.sh memoria" en los demas, o no se ven.
       Probar la red:   ping 10.0.0.22
 
-Un nodo se queda en JOINING u OFFLINE
+En el panel un nodo sale "no responde" o CONEX menor a 5/5
    -> firewall:   sudo ufw allow 28200:28239/tcp
 
 "se rechaza al nodo ... crc"
@@ -159,10 +169,6 @@ Un nodo se queda en JOINING u OFFLINE
 
 No hay gcc y no hay contrasena de administrador
    -> compilar en otra Linux igual y copiar la carpeta dsm completa.
-
-Para volver a empezar en una computadora:
-   pkill -f apps/
-   cd ~/dsm
 
 
 ---------------------------------------------------------------------

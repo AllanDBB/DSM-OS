@@ -15,9 +15,8 @@ nodo 1: dsm_find/dsm_free OK
   [ OK ] nodo 0 PASS
   [ OK ] nodo 1 PASS
 == 2. Caída (kill -9) de un nodo con una página M y un candado (t_fail)
-[nodo 0  0.206 INF] nodo 1: ONLINE -> SUSPECT (conexión de datos perdida)
-[nodo 0  2.003 INF] página 0 perdida (modificada en el nodo 1)
-[nodo 0  2.003 INF] candado 6 liberado: lo tenía el nodo 1 caído
+[nodo 0  3.002 INF] página 0 perdida (modificada en el nodo 1)
+[nodo 0  3.002 INF] candado 6 liberado: lo tenía el nodo 1 caído
 nodo 0: el nodo 1 está DOWN; probando la recuperación
 nodo 0: página modificada en el nodo caído marcada como perdida (página perdida)
 nodo 0: candado del nodo caído liberado; páginas no afectadas intactas
@@ -25,41 +24,50 @@ PASS nodo 0 (barrera con nodo caído: nodo caído)
   [ OK ] página modificada en el nodo caído marcada perdida
   [ OK ] candado del nodo caído liberado
   [ OK ] barrera con nodo caído no completa
-== 3. Multiplicación de matrices 512x512 (mm), 2 nodos x 2 hilos
-PASS mm N=512 nodos=2 hilos/nodo=2  memoria DSM=6.0 MiB  init 0.02 s  cálculo 0.11 s (2.49 GFLOP/s)  suma(C)=2717881356
-nodo 0: filas 0..255; fallas L/E/mejora 768/512/0; págs recibidas 1280 enviadas 512; latencia media de falla 199 us
-nodo 1: filas 256..511; fallas L/E/mejora 256/256/0; págs recibidas 512 enviadas 1280; latencia media de falla 188 us
-  [ OK ] resultado exacto
-== 3b. Multiplicación de matrices 768x768, 4 nodos
-PASS mm N=768 nodos=4 hilos/nodo=1  memoria DSM=13.5 MiB  init 0.07 s  cálculo 0.37 s (2.44 GFLOP/s)  suma(C)=9172918272
-  [ OK ] resultado exacto con 4 nodos
-== 4. Ordenamiento paralelo de 8 M enteros (sortdsm), 2 nodos x 2 hilos
---- dsmctl all allocs (durante la ejecución)
-== Asignaciones alojadas en el nodo 0 (tramos de su segmento) =======================
-ID(hex)   ETIQUETA     CREADOR(nodo:pid)  TRAMO(gpn..gpn)        PÁGS  ORDEN(págs de la asignación)  TOTAL
-00000001  X               0:5652          0        ..7812       7813  0     ..7812                7813
-00000002  Y               0:5652          7813     ..15625      7813  0     ..7812                7813
-== Asignaciones alojadas en el nodo 1 (tramos de su segmento) =======================
-ID(hex)   ETIQUETA     CREADOR(nodo:pid)  TRAMO(gpn..gpn)        PÁGS  ORDEN(págs de la asignación)  TOTAL
-(sin asignaciones en este nodo)
---- página HTML del nodo 0 (puerto 28212) y vista global
-Nodos (vista del nodo local)== Nodos (visto desde el nodo 0) =====================================================
-Nodo 0 — estadísticas== Estadísticas del nodo 0 (activo 1 s) ============================================
-Nodo 0 — asignaciones== Asignaciones alojadas en el nodo 0 (tramos de su segmento) =======================
-Nodo 0 — tabla de páginas (primeras 32)== Tabla de páginas del nodo 0 (páginas de su segmento y copias remotas residentes) ===
-  [ OK ] HTML global muestra a los dos nodos
-PASS sortdsm N=8000000 (30.5 MiB x2) nodos=2 hilos/nodo=2 fragmentos=4  fase1 0.83 s  mezclas 0.86 s  total 1.69 s  (4.73 M elem/s)
-nodo 0: fallas L/E/mejora 3907/1/3907; págs recibidas 3908 enviadas 3908; latencia media de falla 96 us
-nodo 1: fallas L/E/mejora 1/3907/1; págs recibidas 3908 enviadas 3908; latencia media de falla 238 us
-  [ OK ] datos ordenados y conservados
-== 4b. Ordenamiento de 6 M enteros, 4 nodos
-PASS sortdsm N=6000000 (22.9 MiB x2) nodos=4 hilos/nodo=1 fragmentos=4  fase1 0.65 s  mezclas 2.03 s  total 2.68 s  (2.24 M elem/s)
-  [ OK ] ordenamiento correcto con 4 nodos
-== 5. Archivo de 100 MB repartido entre dos nodos (filestore): guardar en nodo 0, leer y reescribir desde nodo 1
-nodo 0: archivo de 100000000 bytes (95.4 MiB) guardado en la DSM, crc32=5968bd72, 1.42 s
-PASS nodo 1: leyó 100000000 bytes por la red, crc32=5968bd72 (esperado 5968bd72), 4.30 s (22.2 MiB/s)
-  [ OK ] CRC32 coincide en el nodo 1
-  [ OK ] el archivo reescrito es idéntico (cmp)
+== 3. Modelo monitor: 3 nodos de memoria persistentes (memnode) y el monitor (nodo 0) corre las aplicaciones
+--- 3a. mm 512x512 con 4 hilos en el monitor; A, B y C viven en los nodos de memoria
+  mm.A          2.0 MiB en el nodo 1
+  mm.B          2.0 MiB en el nodo 2
+  mm.C          2.0 MiB en el nodo 3
+PASS mm N=512 hilos=4 nodos_de_memoria=3  memoria DSM=6.0 MiB  init 0.03 s  cálculo 0.06 s (4.85 GFLOP/s)  suma(C)=2717881356
+  [ OK ] mm: resultado exacto
+  [ OK ] mm: datos en los nodos de memoria 1, 2 y 3
+--- 3b. sortdsm 6 M enteros con 4 hilos; panel y página web mientras corre
+== Panel del DSM  (test/apps4.conf, 4 nodos, 32 MiB por nodo)  20:46:04 ==========================
+NODO  IP               PROGRAMA    PID      CONEX  SEGMENTO USADO          COPIAS  FALLAS     PÁG.ENV    PÁG.REC  LAT.MEDIA  ACTIVO
+   0  127.0.0.1        sortdsm     11836    3/3    0.0 / 32.0 MiB            6132  6136       0          6132          116 us  1 s
+   1  127.0.0.1        memnode     11754    3/3    22.9 / 32.0 MiB              0  0          6372       0               0 us  3 s
+   2  127.0.0.1        memnode     11755    3/3    22.9 / 32.0 MiB              0  0          798        0               0 us  3 s
+   3  127.0.0.1        memnode     11756    3/3    0.0 / 32.0 MiB               0  0          512        0               0 us  3 s
+Memoria compartida usada: 45.8 de 128.0 MiB  (4 de 4 nodos responden)
+
+== Lo que hay guardado en la DSM ==================================================
+ETIQUETA                NODO(S) HOGAR      TAMAÑO        CREADA POR
+sort.X                  1                  22.9 MiB      nodo 0 (pid 11836)
+sort.Y                  2                  22.9 MiB      nodo 0 (pid 11836)
+  [ OK ] panel: ve al monitor corriendo sortdsm
+  [ OK ] panel: ve a los nodos de memoria
+  [ OK ] panel: lista los datos guardados
+  [ OK ] página web de un nodo de memoria muestra todo el sistema
+PASS sortdsm N=6000000 (22.9 MiB x2) hilos=4 nodos_de_memoria=3 fragmentos=8  fase1 0.49 s  mezclas 0.18 s  total 0.67 s  (8.98 M elem/s)
+  [ OK ] sortdsm: ordenado, misma suma y XOR
+--- 3c. Archivo de 40 MB: se guarda, el monitor termina, y otro proceso lo lee después (persistencia)
+PASS guardado 'video': 40000000 bytes, crc32=6b3903f4, 1.07 s (35.7 MiB/s). Queda en los nodos de memoria hasta 'borrar'.
+PASS leído 'video': 40000000 bytes por la red, crc32=6b3903f4 (esperado 6b3903f4), 1.11 s (34.2 MiB/s); copia en /tmp/dsm3_big.out
+  [ OK ] lectura posterior con CRC32 correcto
+  [ OK ] el archivo leído es idéntico (cmp)
+  [ OK ] borrar libera los bloques
+--- 3d. El monitor muere con kill -9 a mitad de un ordenamiento; los nodos de memoria limpian y siguen
+  [ OK ] los nodos de memoria liberan lo del monitor caído
+  [ OK ] un monitor nuevo trabaja normal
+--- 3e. Un nodo de memoria apagado: el monitor sigue con los que hay
+Monitor: AVISO: el nodo 3 no está en línea; se sigue sin él
+PASS mm N=300 hilos=4 nodos_de_memoria=2  memoria DSM=2.1 MiB  init 0.02 s  cálculo 0.01 s (3.63 GFLOP/s)  suma(C)=546750000
+  [ OK ] aviso del nodo que falta
+  [ OK ] resultado exacto con 2 nodos de memoria
+--- 3f. Dos computadoras (monitor + 1 nodo de memoria)
+PASS mm N=512 hilos=2 nodos_de_memoria=1  memoria DSM=6.0 MiB  init 0.07 s  cálculo 0.07 s (3.58 GFLOP/s)  suma(C)=2717881356
+  [ OK ] mm con 2 computadoras
 == 6. Regresión de la revisión final: hilos efímeros (reciclaje de ranuras), 1000 candados, 300 barreras (t_review)
 PASS nodo 0: 200 hilos efímeros con 4 ranuras, suma=400
 PASS nodo 0: 1000 candados distintos
