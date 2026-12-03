@@ -116,7 +116,10 @@ int main(int argc, char **argv) {
     if (argc < 4) { fprintf(stderr, "uso: filestore <conf> <nodo> guardar <archivo> [nombre] | leer <nombre> [salida] | borrar <nombre>\n"); return 2; }
     mon_start(argv[1], atoi(argv[2]), 4);
     int rc = 2; const char *op = argv[3];
-    if (!strcmp(op, "guardar") && argc > 4) rc = guardar(argv[4], argc > 5 ? argv[5] : base_name(argv[4]));
+    if (!strcmp(op, "guardar") && argc > 4 && mon_local_only() && dsm_node_count() > dsm_app_nodes()) {
+        fprintf(stderr, "ERROR: no hay nodos de memoria en línea: el archivo no quedaría guardado al terminar. Encienda al menos uno (./lab.sh memoria)\n");
+        rc = 1;
+    } else if (!strcmp(op, "guardar") && argc > 4) rc = guardar(argv[4], argc > 5 ? argv[5] : base_name(argv[4]));
     else if (!strcmp(op, "leer") && argc > 4) rc = leer(argv[4], argc > 5 ? argv[5] : NULL);
     else if (!strcmp(op, "borrar") && argc > 4) rc = borrar(argv[4]);
     else fprintf(stderr, "operación inválida: %s\n", op);

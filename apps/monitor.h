@@ -20,6 +20,7 @@ static double mon_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, 
 /* Inicia un proceso de aplicación del monitor (nodos 0..app_nodes-1 de la configuración; varias apps pueden correr a
  * la vez, cada una con su número) y espera a los nodos de memoria (app_nodes..n-1): hasta 10 s a que estén todos; si
  * falta alguno, sigue con los que estén en línea (al menos uno). Los datos se reparten solo entre esos. */
+static inline int mon_local_only(void) { return mon_nmem == 1 && mon_mem[0] == mon_me; }
 static int mon_online(int i) { dsm_node_info_t ni; return !dsm_node_info(i, &ni) && ni.state == 2; }
 static void mon_start(const char *conf, int me, int threads) {
     dsm_options_t o = {.verbose = 1, .max_app_threads = threads + 8};
@@ -28,19 +29,20 @@ static void mon_start(const char *conf, int me, int threads) {
     if (A >= mon_nn) A = mon_nn > 1 ? mon_nn - 1 : 0;                 /* configuraciones sin nodos de memoria explícitos */
     CHECK(me < A || mon_nn == 1, "el nodo %d es un nodo de memoria (app_nodes = %d): las aplicaciones usan los nodos 0..%d", me, A, A - 1);
     fprintf(stderr, "Monitor (nodo %d de aplicación): esperando a %d nodo(s) de memoria...\n", me, mon_nn - A);
-    double end = mon_now() + 10, hard = mon_now() + 300; int on = 0;
+    double end = mon_now() + 10; int on = 0;           /* nunca se queda esperando: a los 10 s sigue con lo que haya */
     for (;;) {
         on = 0; for (int i = A; i < mon_nn; i++) on += mon_online(i);
-        if (on == mon_nn - A) break;
-        if (mon_now() > end && on > 0) break;
-        CHECK(mon_now() < hard, "ningún nodo de memoria en línea (¿corre ./lab.sh memoria en las demás computadoras?)");
+        if (on == mon_nn - A || mon_now() > end) break;
         usleep(100000);
     }
     for (int i = A; i < mon_nn; i++) {
         if (mon_online(i)) mon_mem[mon_nmem++] = i;
         else fprintf(stderr, "Monitor: AVISO: el nodo %d no está en línea; se sigue sin él\n", i);
     }
-    if (!mon_nmem) mon_mem[mon_nmem++] = me;              /* configuración de un solo nodo: todo local */
+    if (!mon_nmem) {                                      /* ningún nodo de memoria: se trabaja con la memoria de este nodo */
+        if (mon_nn - A > 0) fprintf(stderr, "Monitor: AVISO: ningún nodo de memoria en línea; se usa la memoria de este nodo (encienda los demás con ./lab.sh memoria)\n");
+        mon_mem[mon_nmem++] = me;
+    }
     fprintf(stderr, "Monitor: %d nodo(s) de memoria en línea:", mon_nmem);
     for (int k = 0; k < mon_nmem; k++) fprintf(stderr, " %d", mon_mem[k]);
     for (int i = 0; i < A; i++) if (i != me && mon_online(i)) fprintf(stderr, "  (otra aplicación corre en el nodo %d)", i);
