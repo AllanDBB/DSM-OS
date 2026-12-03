@@ -11,10 +11,11 @@ int main(int argc, char **argv) {
     int me = atoi(argv[2]), hold = argc > 3 ? atoi(argv[3]) : 0; dsm_options_t o = {.verbose = 1, .max_app_threads = 8};
     CHECK(dsm_init(argv[1], me, &o) == 0, "dsm_init");
     CHECK(dsm_wait_nodes(1, 8000) == 0, "el otro nodo no se conectó");
-    uint64_t seg = (uint64_t)dsm_node_count(); (void)seg;
+    dsm_node_info_t self; CHECK(dsm_node_info(me, &self) == 0, "dsm_node_info");
+    uint64_t seg = (uint64_t)self.mem_pages * PG;                               /* tamaño de segmento según la configuración */
     volatile uint32_t *a = (volatile uint32_t *)0x200000000000ULL;             /* inicio del segmento del nodo 0 */
     volatile uint32_t *flag = a + (NP - 1) * PG / 4;
-    volatile uint32_t *r = (volatile uint32_t *)(0x200000000000ULL + (uint64_t)((8u << 20) / PG) * PG);  /* segmento del nodo 1 */
+    volatile uint32_t *r = (volatile uint32_t *)(0x200000000000ULL + seg);                   /* segmento del nodo 1 */
     if (me == 0) {
         volatile uint32_t *p = dsm_alloc(NP * PG, "A");
         CHECK(p == a, "primera asignación local en %p", (void *)p);
@@ -35,7 +36,7 @@ int main(int argc, char **argv) {
         CHECK(dsm_read(tmp, (void *)(a + 4 * PG / 4), 4) == 0 || 1, "x");
         q[2] = 1;
         fprintf(stderr, "nodo 0: asignación remota OK\n");
-        char junk[4]; int e = dsm_read(junk, (void *)(0x200000000000ULL + 3 * (8u << 20)), 4);
+        char junk[4]; int e = dsm_read(junk, (void *)(0x200000000000ULL + (dsm_node_count() < 8 ? (uint64_t)dsm_node_count() : 7) * seg), 4);
         CHECK(e == DSM_E_NOT_ALLOC || e == DSM_E_INVAL, "acceso a página no asignada devolvió %d", e);
         fprintf(stderr, "nodo 0: error esperado para página sin asignar (%s)\n", dsm_strerror(e));
         usleep(1500000);
