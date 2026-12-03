@@ -1,0 +1,145 @@
+=====================================================================
+ DSM - PASOS PARA CADA COMPUTADORA DEL LABORATORIO (Linux)
+ Copiar y pegar los comandos en la terminal, uno por uno.
+=====================================================================
+
+En la USB deben ir: dsm-final.tar.gz y este PASOS.txt
+
+
+---------------------------------------------------------------------
+ PASO 1. Copiar el proyecto de la USB (en CADA computadora)
+---------------------------------------------------------------------
+
+cd ~
+cp /media/$USER/*/dsm-final.tar.gz ~/
+tar xzf dsm-final.tar.gz
+cd ~/dsm
+hostname -I
+
+-> Anotar la IP que sale (la primera, p. ej. 10.0.0.21).
+   Si "cp" falla, abrir la USB en el explorador de archivos y copiar
+   dsm-final.tar.gz a la carpeta personal a mano.
+
+
+---------------------------------------------------------------------
+ PASO 2. Llenar lab.conf (SOLO en UNA computadora)
+---------------------------------------------------------------------
+
+cd ~/dsm
+nano lab.conf
+
+-> Bajar hasta [nodes] y poner las IP reales, una por computadora:
+
+   0 = 10.0.0.21
+   1 = 10.0.0.22
+   2 = 10.0.0.23
+   3 = 10.0.0.24
+   4 = 10.0.0.25
+   5 = 10.0.0.26
+
+   Solo las que van a participar (si son 5, borrar la linea 5).
+   Guardar: Ctrl+O, Enter. Salir: Ctrl+X.
+
+-> Copiar ESE lab.conf a la USB:
+
+cp ~/dsm/lab.conf /media/$USER/*/
+
+-> En las OTRAS computadoras, traerlo de la USB:
+
+cp /media/$USER/*/lab.conf ~/dsm/
+
+
+---------------------------------------------------------------------
+ PASO 3. Preparar (en CADA computadora)
+---------------------------------------------------------------------
+
+cd ~/dsm
+./lab.sh preparar
+
+-> Al final debe decir:  "Esta computadora es el NODO n"
+-> Revisar que la "Huella de lab.conf" sea IGUAL en todas.
+   Si una es distinta, repetir la copia del PASO 2 en esa.
+-> Si pide contrasena es para abrir el firewall o instalar gcc.
+
+
+---------------------------------------------------------------------
+ PASO 4. Probar la conexion (solo NODO 0 y NODO 1, casi a la vez)
+---------------------------------------------------------------------
+
+./lab.sh basic
+
+-> Las dos deben terminar con PASS. Si funciona, la red esta bien.
+
+
+---------------------------------------------------------------------
+ PASO 5. Demo (en TODAS, arrancarlas en menos de 60 segundos)
+---------------------------------------------------------------------
+
+Multiplicacion de matrices:
+
+./lab.sh mm
+
+Ordenamiento paralelo de 20 millones de numeros:
+
+./lab.sh sort
+
+Archivo grande repartido entre todos:
+
+./lab.sh archivo video.mp4      <- SOLO en el NODO 0 (copiar antes el video a ~/dsm)
+./lab.sh archivo                <- en los demas nodos
+
+
+---------------------------------------------------------------------
+ PASO 6. Consultas (en cualquier computadora, mientras corre la demo)
+---------------------------------------------------------------------
+
+./lab.sh nodos          <- los 6 deben salir ONLINE
+./lab.sh ctl stats      <- fallas de pagina, paginas enviadas/recibidas
+./lab.sh ctl pages      <- tabla de paginas de todos los nodos
+./lab.sh ctl allocs     <- que proceso tiene que memoria
+./lab.sh web            <- direccion de la pagina web (abrir en el navegador)
+
+Demo de caida: mientras corre "./lab.sh sort", cerrar una terminal
+(Ctrl+C). Las demas lo marcan DOWN en unos 5 s y terminan con error
+(es lo esperado: no hay replicacion).
+
+
+---------------------------------------------------------------------
+ SI ALGO FALLA
+---------------------------------------------------------------------
+
+"no esta en [nodes]"
+   -> la IP de esa computadora no esta en lab.conf. Revisar hostname -I.
+      O forzar el numero a mano:   NODO=3 ./lab.sh mm
+
+"no se conectaron todos los nodos"
+   -> alguna no arranco a tiempo o no se ve. Arrancar todas en < 60 s.
+      Probar la red:   ping 10.0.0.22
+
+Un nodo se queda en JOINING u OFFLINE
+   -> firewall:   sudo ufw allow 28200:28231/tcp
+
+"se rechaza al nodo ... crc"
+   -> lab.conf distinto en esa computadora. Copiarlo otra vez (PASO 2).
+
+"Address already in use"
+   -> quedo un programa viejo corriendo:   pkill -f apps/
+      y volver a intentar.
+
+No hay gcc y no hay contrasena de administrador
+   -> compilar en otra Linux igual y copiar la carpeta dsm completa.
+
+Para volver a empezar en una computadora:
+   pkill -f apps/
+   cd ~/dsm
+
+
+---------------------------------------------------------------------
+ EXTRA
+---------------------------------------------------------------------
+
+Todas las pruebas automaticas en una sola computadora (~5 min):
+   make test
+
+Puertos usados: TCP 28200-28231 (rango asignado 28200-28299).
+Mas detalle: INSTALACION.md, README.md y docs/informe_final.pdf
